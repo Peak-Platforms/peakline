@@ -18,6 +18,8 @@ type Props = {
   accent?: string;
   /** Professional's logo/photo, shown small in the bottom-right corner. */
   logoUrl?: string | null;
+  /** Join with the camera off (audio only); the person can turn it on. */
+  startVideoOff?: boolean;
 };
 
 type TrackInfo = { track: MediaStreamTrack | null; on: boolean };
@@ -235,6 +237,7 @@ export default function CallRoom({
   remoteLabel = 'Other person',
   accent = '#F2A93B',
   logoUrl = null,
+  startVideoOff = false,
 }: Props) {
   const callRef = useRef<DailyCall | null>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
@@ -305,7 +308,7 @@ export default function CallRoom({
           if (!cancelled) cbRef.current.onLeft?.();
         });
 
-        await call.join({ url: roomUrl });
+        await call.join({ url: roomUrl, startVideoOff });
         if (cancelled) return;
 
         setConnected(true);

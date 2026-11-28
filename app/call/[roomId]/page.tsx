@@ -189,6 +189,7 @@ export default function CallPage() {
       remoteLabel={branding?.displayName || 'Host'}
       accent={accent}
       logoUrl={branding?.photoUrl}
+      startVideoOff={roomId.startsWith('g-')}
       onJoined={handleJoined}
       onLeft={() => setStatus('left')}
       onError={(message) => {
