@@ -8,7 +8,31 @@
   var base = 'https://app.getpeaklink.com';
   try { base = new URL(document.currentScript.src).origin; } catch (e) {}
   var API = base + '/api/director-guest';
-  var guests = {}; // room -> { url, state, live, timer }
+  var guests = {}; // room -> { url, at, state, live, listen, timer }
+  var MAX_AGE = 6 * 60 * 60 * 1000; // links and calls last 6 hours
+
+  // Remember guests across a page reload, so a refresh never loses a connected guest.
+  function storeKey() { return 'dgp-guests-' + school(); }
+  function save() {
+    try {
+      var o = {};
+      Object.keys(guests).forEach(function (r) { var g = guests[r]; o[r] = { url: g.url, at: g.at, listen: g.listen }; });
+      localStorage.setItem(storeKey(), JSON.stringify(o));
+    } catch (e) {}
+  }
+  function restore() {
+    try {
+      var o = JSON.parse(localStorage.getItem(storeKey()) || '{}');
+      var now = Date.now();
+      Object.keys(o).forEach(function (r) {
+        var x = o[r];
+        if (!x || !x.url || !x.at || now - x.at > MAX_AGE) return;
+        guests[r] = { url: x.url, at: x.at, listen: x.listen, state: 'Restored - reconnecting...', live: false, timer: null };
+      });
+    } catch (e) {}
+    save(); draw();
+    Object.keys(guests).forEach(function (r) { watch(r); });
+  }
 
   function school() { try { return SCHOOL; } catch (e) { return ''; } }
   function pw() { try { return sessionStorage.getItem('dirpw') || ''; } catch (e) { return ''; } }
@@ -62,7 +86,7 @@
       var inp = document.createElement('input'); inp.readOnly = true; inp.value = g.url;
       inp.addEventListener('click', function () { inp.select(); });
       var row = document.createElement('div'); row.className = 'dgp-row';
-      var lb = btn(g.listen === false ? 'Listen' : 'Mute', 'dgp-sec', function () { g.listen = (g.listen === false); applyListen(); draw(); });
+      var lb = btn(g.listen === false ? 'Listen' : 'Mute', 'dgp-sec', function () { g.listen = (g.listen === false); save(); applyListen(); draw(); });
       row.appendChild(lb);
       row.appendChild(btn('Copy link', '', function () { copy(room); }));
       row.appendChild(btn('Reconnect', 'dgp-sec', function () { reconnect(room); }));
@@ -105,6 +129,7 @@
       if (r.ok) { g.state = 'LIVE - cut to this tile'; g.live = true; draw(); return; }
       if (r.j && r.j.error === 'guest_not_here') { g.state = 'Waiting for guest to join...'; draw(); watch(room); return; }
       if (r.j && r.j.error === 'room_gone') { g.state = 'Link expired'; draw(); return; }
+      if (r.j && r.j.error === 'bad_login') { g.state = 'Sign in again, then press Reconnect'; draw(); return; }
       g.state = 'Problem: ' + ((r.j && (r.j.message || r.j.error)) || r.status); draw();
     }, 3500);
   }
@@ -123,8 +148,8 @@
         say(r.j.error === 'bad_login' ? 'Wrong password - sign in again' : (r.j.message || 'Could not make a guest link'));
         return;
       }
-      guests[r.j.room] = { url: r.j.guestUrl, state: 'Waiting for guest to join...', live: false, timer: null };
-      draw(); watch(r.j.room); copy(r.j.room);
+      guests[r.j.room] = { url: r.j.guestUrl, at: Date.now(), state: 'Waiting for guest to join...', live: false, timer: null };
+      save(); draw(); watch(r.j.room); copy(r.j.room);
     } catch (e) { say('Could not reach the Peak Link server'); }
     finally { b.disabled = false; }
   }
@@ -134,6 +159,8 @@
     clearTimeout(g.timer);
     g.state = 'Ending...'; draw();
     try { await call('end', { room: room }); } catch (e) {}
-    delete guests[room]; draw(); say('Guest ended');
+    delete guests[room]; save(); draw(); say('Guest ended');
   }
+
+  restore();
 })();
