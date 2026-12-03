@@ -34,6 +34,32 @@ export default function IntercomPage() {
   const myNameRef = useRef<string>('');
   const targetRef = useRef<string>('all');
   const audioBox = useRef<HTMLDivElement | null>(null);
+  const chimeCtx = useRef<AudioContext | null>(null);
+
+  /* Short two-note chime for incoming messages (plays in their earbuds, never on air). */
+  const chime = useCallback(() => {
+    const ctx = chimeCtx.current;
+    if (!ctx) return;
+    try {
+      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+      const t0 = ctx.currentTime;
+      [880, 1320].forEach((freq, i) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        const start = t0 + i * 0.18;
+        osc.type = 'sine';
+        osc.frequency.value = freq;
+        gain.gain.setValueAtTime(0.0001, start);
+        gain.gain.exponentialRampToValueAtTime(0.35, start + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.35);
+        osc.connect(gain).connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + 0.4);
+      });
+    } catch {
+      /* ignore */
+    }
+  }, []);
 
   const [talking, setTalking] = useState(false);
   const [directorHere, setDirectorHere] = useState(false);
@@ -109,6 +135,14 @@ export default function IntercomPage() {
     }
     setPhase('joining');
     try {
+      // Create the chime's audio context during the tap so the browser allows it to play later.
+      const AC = (window as any).AudioContext || (window as any).webkitAudioContext;
+      if (AC && !chimeCtx.current) chimeCtx.current = new AC();
+      chimeCtx.current?.resume().catch(() => {});
+    } catch {
+      /* ignore */
+    }
+    try {
       const call = Daily.createCallObject({ audioSource: true, videoSource: false });
       callRef.current = call;
       const update = () => syncAudio();
@@ -130,6 +164,7 @@ export default function IntercomPage() {
               text: String(d.text || '').slice(0, 200),
               at: new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }),
             });
+            chime();
             try {
               navigator.vibrate?.([120, 60, 120]);
             } catch {
