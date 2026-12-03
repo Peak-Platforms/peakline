@@ -192,6 +192,7 @@ export default function CallPage() {
       startVideoOff={roomId.startsWith('g-')}
       allowMusicMode={!roomId.startsWith('g-')}
       producerMute={roomId.startsWith('g-')}
+      guestRoomId={roomId.startsWith('g-') ? roomId : undefined}
       onJoined={handleJoined}
       onLeft={() => setStatus('left')}
       onError={(message) => {

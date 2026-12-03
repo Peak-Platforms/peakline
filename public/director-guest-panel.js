@@ -253,8 +253,21 @@
   function operators() {
     if (!icCall) return [];
     var ps = icCall.participants(), out = [];
-    Object.keys(ps).forEach(function (k) { var p = ps[k]; if (!p.local) out.push({ id: p.session_id, name: p.user_name || 'Operator' }); });
+    Object.keys(ps).forEach(function (k) {
+      var p = ps[k]; if (p.local) return;
+      var raw = p.user_name || 'Operator';
+      out.push({ id: p.session_id, raw: raw, name: icDisplayName(raw) });
+    });
     return out;
+  }
+
+  // On-air guests join the intercom as "guest:<room>" or "interviewer:<room>"; show their names instead.
+  function icDisplayName(raw) {
+    var m = /^(guest|interviewer):(.+)$/.exec(raw);
+    if (!m) return raw;
+    var g = guests[m[2]];
+    var base = (g && g.name) || 'Guest';
+    return m[1] === 'interviewer' ? base + ' (interviewer)' : base;
   }
 
   function icSend(data, to) { try { if (icCall) icCall.sendAppMessage(data, to || '*'); } catch (e) {} }
@@ -281,7 +294,7 @@
   // Keep the MSG bar's target list in step with who is on the intercom.
   function icSyncMsgTargets() {
     var sel = document.getElementById('commsTarget'); if (!sel || !icCall) return;
-    var want = [['all', 'All Operators']].concat(operators().map(function (o) { return [o.name.toLowerCase().replace(/[^a-z0-9]/g, ''), o.name]; }));
+    var want = [['all', 'All Operators']].concat(operators().map(function (o) { return [o.raw.toLowerCase().replace(/[^a-z0-9]/g, ''), o.name]; }));
     var have = Array.prototype.map.call(sel.options, function (o) { return o.value + '|' + o.text; }).join(',');
     if (have === want.map(function (w) { return w[0] + '|' + w[1]; }).join(',')) return;
     var prev = sel.value;
@@ -293,7 +306,7 @@
   function drawIc() {
     var el = document.getElementById('dgpIc'); if (!el) return;
     el.innerHTML = '';
-    var h = document.createElement('b'); h.textContent = 'INTERCOM (operators, never on air)'; el.appendChild(h);
+    var h = document.createElement('b'); h.textContent = 'INTERCOM / IFB (crew + guests, never on air)'; el.appendChild(h);
     var row = document.createElement('div'); row.className = 'dgp-row'; el.appendChild(row);
     if (!ic) {
       row.appendChild(btn('Start intercom', '', icStart));
