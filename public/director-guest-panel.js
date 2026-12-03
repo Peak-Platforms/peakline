@@ -8,7 +8,7 @@
   var base = 'https://app.getpeaklink.com';
   try { base = new URL(document.currentScript.src).origin; } catch (e) {}
   var API = base + '/api/director-guest';
-  var guests = {}; // room -> { url, at, state, live, listen, timer }
+  var guests = {}; // room -> { url, at, name, state, live, listen, timer }
   var MAX_AGE = 6 * 60 * 60 * 1000; // links and calls last 6 hours
 
   // Remember guests across a page reload, so a refresh never loses a connected guest.
@@ -16,7 +16,7 @@
   function save() {
     try {
       var o = {};
-      Object.keys(guests).forEach(function (r) { var g = guests[r]; o[r] = { url: g.url, at: g.at, listen: g.listen }; });
+      Object.keys(guests).forEach(function (r) { var g = guests[r]; o[r] = { url: g.url, at: g.at, name: g.name, listen: g.listen }; });
       localStorage.setItem(storeKey(), JSON.stringify(o));
     } catch (e) {}
   }
@@ -27,7 +27,7 @@
       Object.keys(o).forEach(function (r) {
         var x = o[r];
         if (!x || !x.url || !x.at || now - x.at > MAX_AGE) return;
-        guests[r] = { url: x.url, at: x.at, listen: x.listen, state: 'Restored - reconnecting...', live: false, timer: null };
+        guests[r] = { url: x.url, at: x.at, name: x.name || '', listen: x.listen, state: 'Restored - reconnecting...', live: false, timer: null };
       });
     } catch (e) {}
     save(); draw();
@@ -48,6 +48,8 @@
     '#dgp button{background:#2a7de1;color:#fff;border:0;border-radius:6px;padding:5px 10px;font-size:12px;cursor:pointer}' +
     '#dgp button.dgp-sec{background:#333}#dgp button.dgp-end{background:#8a2b2b}#dgp button:disabled{opacity:.5;cursor:default}' +
     '.dgp-g{border:1px solid #2d2d2d;border-radius:8px;padding:7px;margin-top:8px}' +
+    '#dgpName{width:100%;box-sizing:border-box;background:#0c0c0c;color:#ddd;border:1px solid #333;border-radius:5px;padding:5px 7px;font-size:12px;margin-bottom:6px}' +
+    '.dgp-g b{cursor:pointer}' +
     '.dgp-g input{width:100%;box-sizing:border-box;background:#0c0c0c;color:#ccc;border:1px solid #333;border-radius:5px;padding:4px 6px;font-size:11px}' +
     '.dgp-row{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}' +
     '.dgp-st{margin-top:5px;color:#9ab}.dgp-st.live{color:#f87171;font-weight:600}';
@@ -57,7 +59,7 @@
   box.id = 'dgp';
   box.innerHTML =
     '<div class="dgp-h"><b>GUESTS</b><span id="dgpCount" style="color:#888">0</span></div>' +
-    '<div class="dgp-b"><button id="dgpInvite">+ Invite guest</button><div id="dgpList"></div>' +
+    '<div class="dgp-b"><input id="dgpName" maxlength="40" placeholder="Guest name (shows on their tile)"><button id="dgpInvite">+ Invite guest</button><div id="dgpList"></div>' +
     '<div style="margin-top:8px;color:#777">The guest\'s picture appears as a tile a few seconds after they join. The link and call last up to 6 hours. Press End guest when you finish.</div></div>';
   document.body.appendChild(box);
   box.querySelector('.dgp-h').addEventListener('click', function () { box.classList.toggle('open'); });
@@ -82,7 +84,9 @@
     rooms.forEach(function (room, i) {
       var g = guests[room];
       var card = document.createElement('div'); card.className = 'dgp-g';
-      var title = document.createElement('b'); title.textContent = 'Guest ' + (i + 1);
+      var title = document.createElement('b'); title.textContent = g.name || ('Guest ' + (i + 1));
+      title.title = 'Click to change the name';
+      title.addEventListener('click', function () { rename(room); });
       var inp = document.createElement('input'); inp.readOnly = true; inp.value = g.url;
       inp.addEventListener('click', function () { inp.select(); });
       var row = document.createElement('div'); row.className = 'dgp-row';
@@ -97,14 +101,35 @@
     });
   }
 
+  // Each second: apply Mute/Listen to the guest's tile and put the guest's name on it.
+  // (Mute only affects what you hear in this Director window, not the broadcast.)
   function applyListen() {
     Object.keys(guests).forEach(function (room) {
       var suffix = room.split('-').pop();
       var v = document.querySelector('video[id^="card-vid-"][id$="_src_' + suffix + '"]');
       if (v) v.muted = (guests[room].listen === false);
+      var name = guests[room].name;
+      if (!name) return;
+      var card = document.querySelector('.cam-card[data-key$="_src_' + suffix + '"]');
+      var label = card && card.querySelector('.cam-name');
+      if (label && label.textContent !== name) { label.title = card.dataset.key; label.textContent = name; }
     });
   }
   setInterval(applyListen, 1000);
+
+  function rename(room) {
+    var g = guests[room]; if (!g) return;
+    var n = window.prompt('Guest name (shows on their tile):', g.name || '');
+    if (n === null) return;
+    g.name = n.trim().slice(0, 40);
+    if (!g.name) {
+      // Name cleared: put the stream key back on the tile.
+      var card = document.querySelector('.cam-card[data-key$="_src_' + room.split('-').pop() + '"]');
+      var label = card && card.querySelector('.cam-name');
+      if (label) label.textContent = card.dataset.key;
+    }
+    save(); draw(); applyListen();
+  }
 
   function btn(label, cls, fn) {
     var b = document.createElement('button'); b.textContent = label; if (cls) b.className = cls;
@@ -148,7 +173,10 @@
         say(r.j.error === 'bad_login' ? 'Wrong password - sign in again' : (r.j.message || 'Could not make a guest link'));
         return;
       }
-      guests[r.j.room] = { url: r.j.guestUrl, at: Date.now(), state: 'Waiting for guest to join...', live: false, timer: null };
+      var nameBox = document.getElementById('dgpName');
+      var name = (nameBox.value || '').trim().slice(0, 40);
+      nameBox.value = '';
+      guests[r.j.room] = { url: r.j.guestUrl, at: Date.now(), name: name, state: 'Waiting for guest to join...', live: false, timer: null };
       save(); draw(); watch(r.j.room); copy(r.j.room);
     } catch (e) { say('Could not reach the Peak Link server'); }
     finally { b.disabled = false; }
