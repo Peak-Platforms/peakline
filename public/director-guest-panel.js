@@ -52,21 +52,24 @@
     '.dgp-g b{cursor:pointer}' +
     '.dgp-g input{width:100%;box-sizing:border-box;background:#0c0c0c;color:#ccc;border:1px solid #333;border-radius:5px;padding:4px 6px;font-size:11px}' +
     '.dgp-row{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}' +
-    '.dgp-st{margin-top:5px;color:#9ab}.dgp-st.live{color:#f87171;font-weight:600}';
+    '.dgp-st{margin-top:5px;color:#9ab}.dgp-st.live{color:#f87171;font-weight:600}' +
+    '#dgp button.dgp-talk{background:#dc2626;box-shadow:0 0 10px rgba(220,38,38,.6)}' +
+    '#dgpIc select{background:#0c0c0c;color:#ddd;border:1px solid #333;border-radius:5px;padding:4px;font-size:12px}';
   document.head.appendChild(css);
 
   var box = document.createElement('div');
   box.id = 'dgp';
   box.innerHTML =
     '<div class="dgp-h"><b>GUESTS</b><span id="dgpCount" style="color:#888">0</span></div>' +
-    '<div class="dgp-b"><input id="dgpName" maxlength="40" placeholder="Guest name (shows on their tile)"><button id="dgpInvite">+ Invite guest</button><div id="dgpList"></div>' +
+    '<div class="dgp-b"><input id="dgpName" maxlength="40" placeholder="Guest name (shows on their tile)"><button id="dgpInvite">+ Invite guest</button><div id="dgpList"></div><div id="dgpIc" class="dgp-g"></div>' +
     '<div style="margin-top:8px;color:#777">The guest\'s picture appears as a tile a few seconds after they join. The link and call last up to 6 hours. Press End guest when you finish.</div></div>';
   document.body.appendChild(box);
   box.querySelector('.dgp-h').addEventListener('click', function () { box.classList.toggle('open'); });
   document.getElementById('dgpInvite').addEventListener('click', invite);
 
   async function call(path, body) {
-    var r = await fetch(API + '/' + path, {
+    var url = path.charAt(0) === '/' ? base + path : API + '/' + path;
+    var r = await fetch(url, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(Object.assign({ school: school(), password: pw() }, body))
@@ -215,5 +218,190 @@
     delete guests[room]; save(); draw(); say('Guest ended');
   }
 
+  // ===================== INTERCOM (talkback to camera operators) =====================
+  // A private audio room: the Director and the operators. It is never live-streamed,
+  // so nothing said here goes on air. Operators join from the operator link on a phone.
+  var ic = null;          // { room, dailyUrl, operatorUrl, at }
+  var icCall = null;      // Daily call object while joined
+  var icTarget = 'all';   // 'all' or an operator's session id
+  var icTalk = false;
+  var IC_MAX_AGE = 12 * 60 * 60 * 1000;
+  function icKey() { return 'dgp-ic-' + school(); }
+  function icSave() { try { if (ic) localStorage.setItem(icKey(), JSON.stringify(ic)); else localStorage.removeItem(icKey()); } catch (e) {} }
+  function icRestore() {
+    try {
+      var x = JSON.parse(localStorage.getItem(icKey()) || 'null');
+      if (x && x.room && x.dailyUrl && Date.now() - x.at < IC_MAX_AGE) ic = x;
+    } catch (e) {}
+    drawIc();
+  }
+
+  function loadDaily() {
+    return new Promise(function (resolve, reject) {
+      if (window.Daily) return resolve(window.Daily);
+      var sc = document.createElement('script');
+      sc.src = 'https://unpkg.com/@daily-co/daily-js';
+      sc.onload = function () { window.Daily ? resolve(window.Daily) : reject(new Error('no Daily')); };
+      sc.onerror = function () { reject(new Error('Could not load the call library')); };
+      document.head.appendChild(sc);
+    });
+  }
+
+  function operators() {
+    if (!icCall) return [];
+    var ps = icCall.participants(), out = [];
+    Object.keys(ps).forEach(function (k) { var p = ps[k]; if (!p.local) out.push({ id: p.session_id, name: p.user_name || 'Operator' }); });
+    return out;
+  }
+
+  function icSend(data, to) { try { if (icCall) icCall.sendAppMessage(data, to || '*'); } catch (e) {} }
+
+  // Play every operator's talkback in this window.
+  var icAudio = document.createElement('div'); icAudio.style.display = 'none'; document.body.appendChild(icAudio);
+  function icSyncAudio() {
+    var keep = {};
+    if (icCall) {
+      var ps = icCall.participants();
+      Object.keys(ps).forEach(function (k) {
+        var p = ps[k]; if (p.local) return;
+        var t = p.tracks && p.tracks.audio && p.tracks.audio.persistentTrack; if (!t) return;
+        keep[p.session_id] = 1;
+        var el = document.getElementById('ica-' + p.session_id);
+        if (!el) { el = document.createElement('audio'); el.id = 'ica-' + p.session_id; el.autoplay = true; icAudio.appendChild(el); }
+        var cur = el.srcObject && el.srcObject.getAudioTracks()[0];
+        if (!cur || cur.id !== t.id) { el.srcObject = new MediaStream([t]); el.play().catch(function () {}); }
+      });
+    }
+    Array.prototype.slice.call(icAudio.children).forEach(function (el) { if (!keep[el.id.slice(4)]) el.remove(); });
+  }
+
+  // Keep the MSG bar's target list in step with who is on the intercom.
+  function icSyncMsgTargets() {
+    var sel = document.getElementById('commsTarget'); if (!sel || !icCall) return;
+    var want = [['all', 'All Operators']].concat(operators().map(function (o) { return [o.name.toLowerCase().replace(/[^a-z0-9]/g, ''), o.name]; }));
+    var have = Array.prototype.map.call(sel.options, function (o) { return o.value + '|' + o.text; }).join(',');
+    if (have === want.map(function (w) { return w[0] + '|' + w[1]; }).join(',')) return;
+    var prev = sel.value;
+    sel.innerHTML = '';
+    want.forEach(function (w) { var o = document.createElement('option'); o.value = w[0]; o.textContent = w[1]; sel.appendChild(o); });
+    sel.value = want.some(function (w) { return w[0] === prev; }) ? prev : 'all';
+  }
+
+  function drawIc() {
+    var el = document.getElementById('dgpIc'); if (!el) return;
+    el.innerHTML = '';
+    var h = document.createElement('b'); h.textContent = 'INTERCOM (operators, never on air)'; el.appendChild(h);
+    var row = document.createElement('div'); row.className = 'dgp-row'; el.appendChild(row);
+    if (!ic) {
+      row.appendChild(btn('Start intercom', '', icStart));
+      return;
+    }
+    if (!icCall) {
+      row.appendChild(btn('Join intercom', '', icJoin));
+      row.appendChild(btn('Copy operator link', 'dgp-sec', icCopy));
+      row.appendChild(btn('End intercom', 'dgp-end', icEnd));
+      return;
+    }
+    var ops = operators();
+    var who = document.createElement('div'); who.className = 'dgp-st';
+    who.textContent = ops.length ? 'On intercom: ' + ops.map(function (o) { return o.name; }).join(', ') : 'No operators yet - send them the operator link';
+    el.insertBefore(who, row);
+    var sel = document.createElement('select');
+    var all = document.createElement('option'); all.value = 'all'; all.textContent = 'Talk to: everyone'; sel.appendChild(all);
+    ops.forEach(function (o) { var op = document.createElement('option'); op.value = o.id; op.textContent = 'Talk to: ' + o.name; sel.appendChild(op); });
+    if (icTarget !== 'all' && !ops.some(function (o) { return o.id === icTarget; })) icTarget = 'all';
+    sel.value = icTarget;
+    sel.addEventListener('change', function () { icTarget = sel.value; icSend({ type: 'ic-target', target: icTarget }); });
+    row.appendChild(sel);
+    row.appendChild(btn(icTalk ? 'TALKING - click to stop' : 'TALK', icTalk ? 'dgp-talk' : '', function () { icSetTalk(!icTalk); }));
+    var row2 = document.createElement('div'); row2.className = 'dgp-row'; el.appendChild(row2);
+    row2.appendChild(btn('Copy operator link', 'dgp-sec', icCopy));
+    row2.appendChild(btn('Leave', 'dgp-sec', icLeave));
+    row2.appendChild(btn('End intercom', 'dgp-end', icEnd));
+  }
+
+  function icSetTalk(on) {
+    icTalk = on;
+    if (icCall) icCall.setLocalAudio(on);
+    icSend({ type: 'ic-talk', on: on });
+    drawIc();
+  }
+
+  function icCopy() {
+    if (!ic) return;
+    if (navigator.clipboard) navigator.clipboard.writeText(ic.operatorUrl).then(function () { say('Operator link copied'); }, function () { say(ic.operatorUrl); });
+    else say(ic.operatorUrl);
+  }
+
+  async function icStart() {
+    if (!pw()) { say('Sign in first (password box at top)'); return; }
+    try {
+      var r = await call('/api/director-intercom/create', {});
+      if (!r.ok) { say(r.j.error === 'bad_login' ? 'Wrong password - sign in again' : (r.j.message || 'Could not start the intercom')); return; }
+      ic = { room: r.j.room, dailyUrl: r.j.dailyUrl, operatorUrl: r.j.operatorUrl, at: Date.now() };
+      icSave(); drawIc(); icCopy(); icJoin();
+    } catch (e) { say('Could not reach the Peak Link server'); }
+  }
+
+  async function icJoin() {
+    if (!ic || icCall) return;
+    try {
+      var D = await loadDaily();
+      icCall = D.createCallObject({ audioSource: true, videoSource: false });
+      var upd = function () { icSyncAudio(); icSyncMsgTargets(); drawIc(); };
+      ['participant-joined', 'participant-updated', 'participant-left', 'track-started', 'track-stopped'].forEach(function (ev) { icCall.on(ev, upd); });
+      // Tell a newly arrived operator who the Director is talking to.
+      icCall.on('participant-joined', function (e) {
+        var id = e && e.participant && e.participant.session_id; if (!id) return;
+        icSend({ type: 'ic-target', target: icTarget }, id);
+        icSend({ type: 'ic-talk', on: icTalk }, id);
+      });
+      icCall.on('left-meeting', function () { icCall = null; icTalk = false; icSyncAudio(); drawIc(); });
+      icCall.on('error', function (e) { say('Intercom: ' + ((e && e.errorMsg) || 'disconnected')); });
+      await icCall.join({ url: ic.dailyUrl, userName: 'DIRECTOR', startVideoOff: true, startAudioOff: true });
+      icTalk = false; upd();
+      say('Intercom on');
+    } catch (e) {
+      say('Could not join the intercom: ' + (e.message || e));
+      if (icCall) { try { icCall.destroy(); } catch (x) {} }
+      icCall = null; drawIc();
+    }
+  }
+
+  async function icLeave() {
+    if (!icCall) return;
+    var c = icCall; icCall = null; icTalk = false;
+    try { await c.leave(); await c.destroy(); } catch (e) {}
+    icSyncAudio(); drawIc();
+  }
+
+  async function icEnd() {
+    if (!ic) return;
+    if (!confirm('End the intercom for all operators?')) return;
+    var room = ic.room;
+    await icLeave();
+    try { await call('/api/director-intercom/end', { room: room }); } catch (e) {}
+    ic = null; icSave(); drawIc(); say('Intercom ended');
+  }
+
+  // The MSG bar ("Message to operators") now really reaches the operators' phones.
+  (function hookMsgBar() {
+    var orig = window.sendComms;
+    if (typeof orig !== 'function') return;
+    window.sendComms = function () {
+      try {
+        var input = document.getElementById('commsInput');
+        var sel = document.getElementById('commsTarget');
+        var text = ((input && input.value) || '').trim();
+        if (text) {
+          if (icCall) icSend({ type: 'ic-msg', to: sel ? sel.value : 'all', text: text.slice(0, 200) });
+          else setTimeout(function () { say('Intercom is off - message shown here only'); }, 50);
+        }
+      } catch (e) {}
+      return orig.apply(this, arguments);
+    };
+  })();
+
   restore();
+  icRestore();
 })();

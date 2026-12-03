@@ -127,3 +127,23 @@ export async function getGuestRoomUrl(roomId: string): Promise<string | null> {
   const room = await r.json().catch(() => null);
   return room?.url || null;
 }
+
+// ---------- Director intercom (talkback to camera operators; never broadcast) ----------
+
+export const INTERCOM_ROOM_PREFIX = 'ic-';
+export const INTERCOM_HOURS = 12;
+
+export function parseIntercomRoom(room: unknown, school: string): boolean {
+  if (typeof room !== 'string') return false;
+  const prefix = `${INTERCOM_ROOM_PREFIX}${school}-`;
+  return room.startsWith(prefix) && /^[a-z0-9]{6,16}$/.test(room.slice(prefix.length));
+}
+
+// Used by the operator page: is this a live intercom room, and what is its Daily address?
+export async function getIntercomRoomUrl(roomId: string): Promise<string | null> {
+  if (!roomId.startsWith(INTERCOM_ROOM_PREFIX) || !/^[a-z0-9-]{1,64}$/.test(roomId)) return null;
+  const r = await dailyGet(`/rooms/${roomId}`);
+  if (!r.ok) return null;
+  const room = await r.json().catch(() => null);
+  return room?.url || null;
+}
