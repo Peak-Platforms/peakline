@@ -147,3 +147,25 @@ export async function getIntercomRoomUrl(roomId: string): Promise<string | null>
   const room = await r.json().catch(() => null);
   return room?.url || null;
 }
+
+// Guest call page: the intercom room the Director is running for this guest's station, if any.
+// Guest rooms are g-<station>-<suffix>; intercom rooms are ic-<station>-<random>.
+export async function findIntercomForGuestRoom(roomId: string): Promise<string | null> {
+  const m = /^g-([a-z0-9][a-z0-9-]{0,31})-([a-z0-9]{4,16})$/.exec(roomId);
+  if (!m) return null;
+  const prefix = `${INTERCOM_ROOM_PREFIX}${m[1]}-`;
+  const r = await dailyGet('/rooms?limit=100');
+  if (!r.ok) return null;
+  const body = await r.json().catch(() => ({}));
+  const now = Math.floor(Date.now() / 1000);
+  const live = (body.data || [])
+    .filter(
+      (room: any) =>
+        typeof room.name === 'string' &&
+        room.name.startsWith(prefix) &&
+        /^[a-z0-9]{6,16}$/.test(room.name.slice(prefix.length)) &&
+        (!room.config?.exp || room.config.exp > now)
+    )
+    .sort((a: any, b: any) => String(b.created_at).localeCompare(String(a.created_at)));
+  return live[0]?.url || null;
+}

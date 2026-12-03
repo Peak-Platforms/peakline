@@ -2,10 +2,13 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { DailyCall, DailyParticipant } from '@daily-co/daily-js';
+import { useGuestIntercom } from './useGuestIntercom';
 
 type Props = {
   /** Daily room URL to join. */
   roomUrl: string;
+  /** Guest rooms (g-...): the room id, used to join the Director's intercom (IFB). */
+  guestRoomId?: string;
   /** Called once, right after the connection to the room succeeds. */
   onJoined?: () => void;
   /** Called when the user leaves (or is removed from) the call. */
@@ -291,6 +294,7 @@ export default function CallRoom({
   startVideoOff = false,
   allowMusicMode = true,
   producerMute = false,
+  guestRoomId,
 }: Props) {
   const callRef = useRef<DailyCall | null>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
@@ -343,6 +347,16 @@ export default function CallRoom({
     const call = callRef.current;
     if (call) call.setLocalAudio(!muted);
   }, []);
+
+  /* IFB: the Director's intercom, joined automatically on guest links while it's running. */
+  const ifb = useGuestIntercom({
+    enabled: !!guestRoomId,
+    roomId: guestRoomId || '',
+    role: producerRole.current,
+    connected,
+    mainCallRef: callRef,
+    producerMutedRef,
+  });
 
   /* Local audio recording (saved on this device only). */
   const [recording, setRecording] = useState(false);
@@ -545,15 +559,17 @@ export default function CallRoom({
         if (cancelled) return;
 
         // Only one Daily instance may exist at a time (also guards React dev double-mount).
-        const existing = Daily.getCallInstance();
+        const existing = guestRoomId ? null : Daily.getCallInstance();
         if (existing) await existing.destroy();
         if (cancelled) return;
 
         // 'music' only takes effect while the call goes through Daily's server
         // (Music Mode); normal 1:1 calls stay direct and unaffected.
-        call = Daily.createCallObject(
-          allowMusicMode ? { dailyConfig: { micAudioMode: 'music' } } : undefined
-        );
+        // Guest rooms may also join the Director's intercom, which needs a second call instance.
+        const opts: any = {};
+        if (allowMusicMode) opts.dailyConfig = { micAudioMode: 'music' };
+        if (guestRoomId) opts.allowMultipleCallInstances = true;
+        call = Daily.createCallObject(Object.keys(opts).length ? opts : undefined);
         callRef.current = call;
         const thisCall = call;
 
@@ -672,7 +688,7 @@ export default function CallRoom({
       musicTrackRef.current = null;
       musicOnRef.current = false;
     };
-  }, [roomUrl, refresh, allowMusicMode, producerMute, applyMusic, applyProducerMute, stopRecording]);
+  }, [roomUrl, refresh, allowMusicMode, producerMute, applyMusic, applyProducerMute, stopRecording, guestRoomId]);
 
   /* Keep the recording mix up to date when either side's microphone changes. */
   const localAudioId = snap.local.audio?.id;
@@ -875,6 +891,12 @@ export default function CallRoom({
           </Banner>
         )}
         {producerMuted && <Banner warn>🔇 The producer has muted you on air</Banner>}
+        {ifb.on && (
+          <Banner>
+            🎧 Director talkback on · wear earbuds
+            {ifb.directorTalking ? ' · Director is talking to you' : ''}
+          </Banner>
+        )}
         {musicOn && <Banner>♪ Music Mode on · encrypted in transit</Banner>}
         {headphonesHint && <Banner>🎧 Use headphones in Music Mode to avoid echo</Banner>}
         {hint && <Banner>Tap the small picture to swap views</Banner>}
@@ -936,6 +958,72 @@ export default function CallRoom({
             pointerEvents: 'none',
           }}
         />
+      )}
+
+      {ifb.message && (
+        <button
+          type="button"
+          onClick={ifb.dismissMessage}
+          style={{
+            position: 'absolute',
+            left: 12,
+            right: 12,
+            top: '30%',
+            zIndex: 7,
+            padding: '18px 16px',
+            borderRadius: 14,
+            border: '2px solid #F2A93B',
+            background: 'rgba(20,20,20,0.92)',
+            color: '#fff',
+            fontSize: 22,
+            fontWeight: 700,
+            textAlign: 'center',
+            cursor: 'pointer',
+          }}
+        >
+          <div style={{ fontSize: 12, fontWeight: 600, color: '#F2A93B', marginBottom: 6 }}>
+            MESSAGE FROM DIRECTOR · tap to close
+          </div>
+          {ifb.message}
+        </button>
+      )}
+
+      {ifb.on && (
+        <button
+          type="button"
+          onPointerDown={(e) => {
+            e.preventDefault();
+            try {
+              (e.target as HTMLElement).setPointerCapture?.(e.pointerId);
+            } catch {
+              /* ignore */
+            }
+            ifb.startTalk();
+          }}
+          onPointerUp={ifb.stopTalk}
+          onPointerCancel={ifb.stopTalk}
+          onContextMenu={(e) => e.preventDefault()}
+          style={{
+            position: 'absolute',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            bottom: 'calc(140px + env(safe-area-inset-bottom))',
+            zIndex: 6,
+            padding: '14px 22px',
+            borderRadius: 999,
+            border: 'none',
+            background: ifb.talking ? '#d93025' : 'rgba(255,255,255,0.18)',
+            color: '#fff',
+            fontSize: 16,
+            fontWeight: 700,
+            userSelect: 'none',
+            WebkitUserSelect: 'none',
+            touchAction: 'none',
+            cursor: 'pointer',
+          }}
+        >
+          {ifb.talking ? '🎙 Talking to Director (off air)…' : 'Hold to talk to Director'}
+        </button>
       )}
 
       {/* Controls */}
