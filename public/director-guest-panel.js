@@ -8,7 +8,7 @@
   var base = 'https://app.getpeaklink.com';
   try { base = new URL(document.currentScript.src).origin; } catch (e) {}
   var API = base + '/api/director-guest';
-  var guests = {}; // room -> { url, at, name, state, live, listen, timer }
+  var guests = {}; // room -> { url, at, name, state, live, listen, airMuted, intMuted, timer }
   var MAX_AGE = 6 * 60 * 60 * 1000; // links and calls last 6 hours
 
   // Remember guests across a page reload, so a refresh never loses a connected guest.
@@ -16,7 +16,7 @@
   function save() {
     try {
       var o = {};
-      Object.keys(guests).forEach(function (r) { var g = guests[r]; o[r] = { url: g.url, at: g.at, name: g.name, listen: g.listen }; });
+      Object.keys(guests).forEach(function (r) { var g = guests[r]; o[r] = { url: g.url, at: g.at, name: g.name, listen: g.listen, airMuted: g.airMuted, intMuted: g.intMuted }; });
       localStorage.setItem(storeKey(), JSON.stringify(o));
     } catch (e) {}
   }
@@ -27,7 +27,7 @@
       Object.keys(o).forEach(function (r) {
         var x = o[r];
         if (!x || !x.url || !x.at || now - x.at > MAX_AGE) return;
-        guests[r] = { url: x.url, at: x.at, name: x.name || '', listen: x.listen, state: 'Restored - reconnecting...', live: false, timer: null };
+        guests[r] = { url: x.url, at: x.at, name: x.name || '', listen: x.listen, airMuted: !!x.airMuted, intMuted: !!x.intMuted, state: 'Restored - reconnecting...', live: false, timer: null };
       });
     } catch (e) {}
     save(); draw();
@@ -46,7 +46,7 @@
     '#dgp .dgp-b{padding:8px 10px;display:none;border-top:1px solid #2a2a2a}' +
     '#dgp.open .dgp-b{display:block}' +
     '#dgp button{background:#2a7de1;color:#fff;border:0;border-radius:6px;padding:5px 10px;font-size:12px;cursor:pointer}' +
-    '#dgp button.dgp-sec{background:#333}#dgp button.dgp-end{background:#8a2b2b}#dgp button:disabled{opacity:.5;cursor:default}' +
+    '#dgp button.dgp-air{background:#b45309}#dgp button.dgp-sec{background:#333}#dgp button.dgp-end{background:#8a2b2b}#dgp button:disabled{opacity:.5;cursor:default}' +
     '.dgp-g{border:1px solid #2d2d2d;border-radius:8px;padding:7px;margin-top:8px}' +
     '#dgpName{width:100%;box-sizing:border-box;background:#0c0c0c;color:#ddd;border:1px solid #333;border-radius:5px;padding:5px 7px;font-size:12px;margin-bottom:6px}' +
     '.dgp-g b{cursor:pointer}' +
@@ -90,12 +90,17 @@
       var inp = document.createElement('input'); inp.readOnly = true; inp.value = g.url;
       inp.addEventListener('click', function () { inp.select(); });
       var row = document.createElement('div'); row.className = 'dgp-row';
-      var lb = btn(g.listen === false ? 'Listen' : 'Mute', 'dgp-sec', function () { g.listen = (g.listen === false); save(); applyListen(); draw(); });
+      // Preview: only what you hear in this window.
+      var lb = btn(g.listen === false ? 'Listen' : 'Mute preview', 'dgp-sec', function () { g.listen = (g.listen === false); save(); applyListen(); draw(); });
       row.appendChild(lb);
+      // On air: switches that person's microphone off for everyone, broadcast included.
+      row.appendChild(btn(g.airMuted ? 'Unmute guest on air' : 'Mute guest on air', g.airMuted ? 'dgp-air' : '', function () { setAirMute(room, 'guest', !g.airMuted, this); }));
+      row.appendChild(btn(g.intMuted ? 'Unmute interviewer on air' : 'Mute interviewer on air', g.intMuted ? 'dgp-air' : 'dgp-sec', function () { setAirMute(room, 'interviewer', !g.intMuted, this); }));
       row.appendChild(btn('Copy link', '', function () { copy(room); }));
+      row.appendChild(btn('Copy interviewer link', 'dgp-sec', function () { copy(room, true); }));
       row.appendChild(btn('Reconnect', 'dgp-sec', function () { reconnect(room); }));
       row.appendChild(btn('End guest', 'dgp-end', function () { endGuest(room); }));
-      var st = document.createElement('div'); st.className = 'dgp-st' + (g.live ? ' live' : ''); st.textContent = g.state;
+      var st = document.createElement('div'); st.className = 'dgp-st' + (g.live ? ' live' : ''); st.textContent = g.state + (g.airMuted ? ' · GUEST MUTED ON AIR' : '') + (g.intMuted ? ' · INTERVIEWER MUTED ON AIR' : '');
       card.appendChild(title); card.appendChild(inp); card.appendChild(row); card.appendChild(st);
       list.appendChild(card);
     });
@@ -117,6 +122,23 @@
   }
   setInterval(applyListen, 1000);
 
+  async function setAirMute(room, target, muted, button) {
+    var g = guests[room]; if (!g) return;
+    if (!pw()) { say('Sign in first (password box at top)'); return; }
+    if (button) button.disabled = true;
+    try {
+      var r = await call('mute', { room: room, target: target, muted: muted });
+      if (!r.ok) {
+        say(r.j && r.j.error === 'bad_login' ? 'Wrong password - sign in again' : ('Could not ' + (muted ? 'mute' : 'unmute') + ': ' + ((r.j && (r.j.message || r.j.error)) || r.status)));
+        draw(); return;
+      }
+      if (target === 'interviewer') g.intMuted = muted; else g.airMuted = muted;
+      save(); draw();
+      var who = target === 'interviewer' ? 'Interviewer' : (g.name || 'Guest');
+      say(who + (muted ? ' muted on air' : ' unmuted on air'));
+    } catch (e) { say('Could not reach the Peak Link server'); draw(); }
+  }
+
   function rename(room) {
     var g = guests[room]; if (!g) return;
     var n = window.prompt('Guest name (shows on their tile):', g.name || '');
@@ -136,9 +158,12 @@
     b.addEventListener('click', fn); return b;
   }
 
-  function copy(room) {
+  // The interviewer joins the same room with ?role=interviewer, so they can be muted separately.
+  function copy(room, interviewer) {
     var g = guests[room]; if (!g) return;
-    if (navigator.clipboard) navigator.clipboard.writeText(g.url).then(function () { say('Link copied'); }, function () { say('Select the link and copy it'); });
+    var url = interviewer ? g.url + (g.url.indexOf('?') < 0 ? '?' : '&') + 'role=interviewer' : g.url;
+    var what = interviewer ? 'Interviewer link copied' : 'Link copied';
+    if (navigator.clipboard) navigator.clipboard.writeText(url).then(function () { say(what); }, function () { say('Select the link and copy it'); });
     else say('Select the link and copy it');
   }
 
