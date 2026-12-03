@@ -39,7 +39,7 @@ const EMPTY: Snapshot = { local: { video: { track: null, on: false }, audio: nul
 type SyncMessage =
   | { type: 'peaklink-music'; on: boolean }
   | { type: 'peaklink-recording'; on: boolean }
-  | { type: 'peaklink-onair-mute'; muted: boolean };
+  | { type: 'peaklink-onair-mute'; muted: boolean; target?: 'guest' | 'interviewer' };
 
 function pickRecorderMime(): string {
   if (typeof MediaRecorder === 'undefined') return '';
@@ -321,6 +321,17 @@ export default function CallRoom({
   /* Director "Mute on air": the producer can switch this person's mic off. */
   const [producerMuted, setProducerMuted] = useState(false);
   const producerMutedRef = useRef(false);
+  // Guest rooms have two kinds of links: the guest's, and the interviewer's (?role=interviewer).
+  // The producer mutes each one separately.
+  const producerRole = useRef<'guest' | 'interviewer'>('guest');
+  if (typeof window !== 'undefined') {
+    try {
+      producerRole.current =
+        new URLSearchParams(window.location.search).get('role') === 'interviewer' ? 'interviewer' : 'guest';
+    } catch {
+      /* ignore */
+    }
+  }
   const applyProducerMute = useCallback((muted: boolean) => {
     if (producerMutedRef.current === muted) return;
     producerMutedRef.current = muted;
@@ -556,13 +567,18 @@ export default function CallRoom({
           const data = e?.data as SyncMessage | undefined;
           if (data?.type === 'peaklink-music' && allowMusicMode) applyMusic(!!data.on, false);
           else if (data?.type === 'peaklink-recording') setRemoteRecording(!!data.on);
-          else if (data?.type === 'peaklink-onair-mute' && producerMute) applyProducerMute(!!data.muted);
+          else if (
+            data?.type === 'peaklink-onair-mute' &&
+            producerMute &&
+            (data.target || 'guest') === producerRole.current
+          )
+            applyProducerMute(!!data.muted);
         });
         // The mute is also saved on the room, so it holds if the guest rejoins.
         if (producerMute) {
           call.on('meeting-session-state-updated', (e: any) => {
-            const d = e?.meetingSessionState?.data;
-            if (d && typeof d.onAirMuted === 'boolean') applyProducerMute(d.onAirMuted);
+            const v = e?.meetingSessionState?.data?.[`onAirMuted_${producerRole.current}`];
+            if (typeof v === 'boolean') applyProducerMute(v);
           });
         }
         call.on('participant-updated', onChange);
@@ -588,7 +604,7 @@ export default function CallRoom({
         if (producerMute) {
           try {
             const d: any = call.meetingSessionState()?.data;
-            if (d?.onAirMuted === true) applyProducerMute(true);
+            if (d?.[`onAirMuted_${producerRole.current}`] === true) applyProducerMute(true);
           } catch {
             /* ignore */
           }
