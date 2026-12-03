@@ -79,6 +79,10 @@ export default function ClientLinksPage() {
                   <button className="secondary" onClick={() => copyLink(`https://app.getpeaklink.com/call/${link.daily_room_name}`, link.id)}>
                     Copy link
                   </button>
+                  <button className="secondary" onClick={() => copyLink(`https://app.getpeaklink.com/call/${link.daily_room_name}?music=1`, link.id + '-music')}>
+                    Copy Music Mode link
+                  </button>
+                  {copiedId === link.id + '-music' && <div className="toast">Copied</div>}
                   <button className="secondary" onClick={() => router.push(`/host/${link.daily_room_name}`)}>
                     Join call
                   </button>

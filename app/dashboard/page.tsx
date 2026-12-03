@@ -13,6 +13,7 @@ export default function Dashboard() {
   const [clientName, setClientName] = useState('');
   const [calls, setCalls] = useState(10);
   const [minutes, setMinutes] = useState(300);
+  const [startMusic, setStartMusic] = useState(false);
   const [status, setStatus] = useState('');
   const [loading, setLoading] = useState(false);
   const [lastLink, setLastLink] = useState('');
@@ -116,7 +117,9 @@ export default function Dashboard() {
     setLoading(true);
     setLastLink('');
     try {
-      const url = mode === 'once' ? await createOnceLink() : await createReuseLink();
+      const made = mode === 'once' ? await createOnceLink() : await createReuseLink();
+      // "Start in Music Mode" links carry ?music=1 so the call opens in Music Mode.
+      const url = made && startMusic ? `${made}?music=1` : made;
       if (url) {
         setLastLink(url);
         setCopied(false);
@@ -232,6 +235,16 @@ export default function Dashboard() {
             <input type="number" min={1} value={minutes} onChange={e => setMinutes(parseInt(e.target.value) || 300)} />
           </>
         )}
+
+        <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+          <input
+            type="checkbox"
+            checked={startMusic}
+            onChange={e => setStartMusic(e.target.checked)}
+            style={{ width: 'auto', margin: 0 }}
+          />
+          Start in Music Mode (for lessons: better sound, use headphones)
+        </label>
 
         <div id="status">{status}</div>
         <button onClick={handleCreate} disabled={loading}>
