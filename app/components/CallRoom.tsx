@@ -302,6 +302,10 @@ export default function CallRoom({
   const [micOn, setMicOn] = useState(true);
   const [camOn, setCamOn] = useState(true);
   const [cameraCount, setCameraCount] = useState(0);
+  const [isTouchDevice, setIsTouchDevice] = useState(false);
+  useEffect(() => {
+    setIsTouchDevice(/Android|iPhone|iPad|iPod|Silk|Kindle/i.test(navigator.userAgent) || navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
+  }, []);
   const [swapped, setSwapped] = useState(false); // false: other person big, you small
   const [notice, setNotice] = useState('');
   const [hint, setHint] = useState(false);
@@ -582,6 +586,26 @@ export default function CallRoom({
           });
         }
         call.on('participant-updated', onChange);
+        // Phones only list all their cameras after camera permission is granted,
+        // so re-count when our camera starts (guests start with it off). Links with
+        // ?cam=back switch to the rear camera the first time the camera comes on.
+        let wantBack = new URLSearchParams(window.location.search).get('cam') === 'back';
+        call.on('track-started', async (e: any) => {
+          if (!e?.participant?.local || e?.track?.kind !== 'video') return;
+          try {
+            const { devices } = await thisCall.enumerateDevices();
+            if (!cancelled) setCameraCount(devices.filter((d) => d.kind === 'videoinput').length);
+          } catch {
+            /* ignore */
+          }
+          if (wantBack) {
+            wantBack = false;
+            const facing = (e.track as MediaStreamTrack).getSettings?.().facingMode;
+            if (facing !== 'environment') {
+              thisCall.cycleCamera({ preferDifferentFacingMode: true }).catch(() => {});
+            }
+          }
+        });
         call.on('participant-left', onChange);
         call.on('joined-meeting', onChange);
         call.on('camera-error', () => {
@@ -941,7 +965,7 @@ export default function CallRoom({
         <RoundButton label={camOn ? 'Turn camera off' : 'Turn camera on'} onClick={toggleCam} active={camOn}>
           {camOn ? <CamIcon /> : <CamOffIcon />}
         </RoundButton>
-        {cameraCount > 1 && (
+        {(cameraCount > 1 || isTouchDevice) && (
           <RoundButton label="Flip camera" onClick={flipCamera}>
             <FlipIcon />
           </RoundButton>
