@@ -366,7 +366,8 @@ export default function CallRoom({
   const audioCtxRef = useRef<AudioContext | null>(null);
   const recDestRef = useRef<MediaStreamAudioDestinationNode | null>(null);
   const recSourcesRef = useRef<Map<string, MediaStreamAudioSourceNode>>(new Map());
-  const canRecord = typeof window !== 'undefined' && typeof MediaRecorder !== 'undefined';
+  // Director guest links (on-air guests) don't get a record button; the show is recorded from the Director.
+  const canRecord = !guestRoomId && typeof window !== 'undefined' && typeof MediaRecorder !== 'undefined';
 
   // Test aid: open the call link with ?debug=1 to see whether the call is
   // direct (peer-to-peer) or going through Daily's servers. Hidden otherwise.
