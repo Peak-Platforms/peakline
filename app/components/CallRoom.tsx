@@ -46,7 +46,8 @@ type SyncMessage =
 
 function pickRecorderMime(): string {
   if (typeof MediaRecorder === 'undefined') return '';
-  const options = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/aac'];
+  // Prefer .m4a (AAC) — it opens almost anywhere. Older Chrome/Firefox fall back to .webm.
+  const options = ['audio/mp4;codecs=mp4a.40.2', 'audio/mp4', 'audio/aac', 'audio/webm;codecs=opus', 'audio/webm'];
   return options.find((m) => MediaRecorder.isTypeSupported?.(m)) || '';
 }
 
