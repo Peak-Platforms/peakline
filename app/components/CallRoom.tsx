@@ -20,16 +20,37 @@ type Props = {
   logoUrl?: string | null;
   /** Join with the camera off (audio only); the person can turn it on. */
   startVideoOff?: boolean;
+  /** Show the Music Mode button (off for Director guest rooms). */
+  allowMusicMode?: boolean;
 };
 
 type TrackInfo = { track: MediaStreamTrack | null; on: boolean };
 
 type Snapshot = {
-  local: { video: TrackInfo };
+  local: { video: TrackInfo; audio: MediaStreamTrack | null };
   remote: { present: boolean; video: TrackInfo; audio: MediaStreamTrack | null } | null;
 };
 
-const EMPTY: Snapshot = { local: { video: { track: null, on: false } }, remote: null };
+const EMPTY: Snapshot = { local: { video: { track: null, on: false }, audio: null }, remote: null };
+
+/* Messages the two sides send each other over Daily's app-message channel. */
+type SyncMessage =
+  | { type: 'peaklink-music'; on: boolean }
+  | { type: 'peaklink-recording'; on: boolean };
+
+function pickRecorderMime(): string {
+  if (typeof MediaRecorder === 'undefined') return '';
+  const options = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/aac'];
+  return options.find((m) => MediaRecorder.isTypeSupported?.(m)) || '';
+}
+
+function recordingFileName(ext: string): string {
+  const d = new Date();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `Peak Link recording ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(
+    d.getHours()
+  )}${pad(d.getMinutes())}.${ext}`;
+}
 
 function pickTrack(t: DailyParticipant['tracks']['video'] | undefined): TrackInfo {
   if (!t) return { track: null, on: false };
@@ -43,8 +64,12 @@ function snapshot(call: DailyCall): Snapshot {
   const local = all.local;
   const remoteList = Object.values(all).filter((p) => !p.local);
   const r = remoteList[0];
+  const la = local?.tracks?.audio;
   return {
-    local: { video: pickTrack(local?.tracks?.video) },
+    local: {
+      video: pickTrack(local?.tracks?.video),
+      audio: la?.persistentTrack ?? la?.track ?? null,
+    },
     remote: r
       ? {
           present: true,
@@ -178,6 +203,22 @@ const SwapIcon = () => (
     <path d="M7 4L3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7" />
   </svg>
 );
+const MusicIcon = () => (
+  <svg {...iconProps}>
+    <path d="M9 18V5l12-2v13" />
+    <circle cx="6" cy="18" r="3" />
+    <circle cx="18" cy="16" r="3" />
+  </svg>
+);
+const RecordIcon = ({ on }: { on: boolean }) => (
+  <svg {...iconProps}>
+    {on ? (
+      <rect x="7" y="7" width="10" height="10" rx="1.5" fill="currentColor" stroke="none" />
+    ) : (
+      <circle cx="12" cy="12" r="6" fill="#e74c3c" stroke="none" />
+    )}
+  </svg>
+);
 const LeaveIcon = () => (
   <svg {...iconProps}>
     <path d="M3 14c5-5 13-5 18 0l-2.5 2.5-3-1.5v-2.5a11 11 0 0 0-7 0V15l-3 1.5L3 14z" />
@@ -190,21 +231,27 @@ function RoundButton({
   children,
   active = true,
   danger = false,
+  highlight,
+  disabled = false,
 }: {
   label: string;
   onClick: () => void;
   children: React.ReactNode;
   active?: boolean;
   danger?: boolean;
+  /** Solid background color, used to show a feature is switched on. */
+  highlight?: string;
+  disabled?: boolean;
 }) {
-  const bg = danger ? '#c0392b' : active ? 'rgba(255,255,255,0.16)' : '#fff';
-  const color = danger ? '#fff' : active ? '#fff' : '#161B22';
+  const bg = highlight || (danger ? '#c0392b' : active ? 'rgba(255,255,255,0.16)' : '#fff');
+  const color = highlight || danger ? '#fff' : active ? '#fff' : '#161B22';
   return (
     <button
       type="button"
       aria-label={label}
       title={label}
       onClick={onClick}
+      disabled={disabled}
       style={{
         width: 52,
         height: 52,
@@ -217,7 +264,8 @@ function RoundButton({
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        cursor: 'pointer',
+        cursor: disabled ? 'default' : 'pointer',
+        opacity: disabled ? 0.6 : 1,
         flex: '0 0 auto',
         outline: 'none',
       }}
@@ -238,6 +286,7 @@ export default function CallRoom({
   accent = '#F2A93B',
   logoUrl = null,
   startVideoOff = false,
+  allowMusicMode = true,
 }: Props) {
   const callRef = useRef<DailyCall | null>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
@@ -254,6 +303,26 @@ export default function CallRoom({
   const [hint, setHint] = useState(false);
   const [soundBlocked, setSoundBlocked] = useState(false);
   const hintShown = useRef(false);
+
+  /* Music Mode: speech filters off, call routed through Daily's server at
+     256 kbps stereo. Both sides switch together via app messages. */
+  const [musicOn, setMusicOn] = useState(false);
+  const [musicBusy, setMusicBusy] = useState(false);
+  const [headphonesHint, setHeadphonesHint] = useState(false);
+  const musicOnRef = useRef(false);
+  const musicTrackRef = useRef<MediaStreamTrack | null>(null);
+  const micDeviceIdRef = useRef<string | undefined>(undefined);
+  const musicQueue = useRef<Promise<void>>(Promise.resolve());
+
+  /* Local audio recording (saved on this device only). */
+  const [recording, setRecording] = useState(false);
+  const [remoteRecording, setRemoteRecording] = useState(false);
+  const recordingRef = useRef(false);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const recDestRef = useRef<MediaStreamAudioDestinationNode | null>(null);
+  const recSourcesRef = useRef<Map<string, MediaStreamAudioSourceNode>>(new Map());
+  const canRecord = typeof window !== 'undefined' && typeof MediaRecorder !== 'undefined';
 
   // Test aid: open the call link with ?debug=1 to see whether the call is
   // direct (peer-to-peer) or going through Daily's servers. Hidden otherwise.
@@ -275,6 +344,166 @@ export default function CallRoom({
     setCamOn(call.localVideo());
   }, []);
 
+  /* Turn Music Mode on or off on this side. When `broadcast` is true, the other
+     person's screen follows. Calls are queued so quick taps can't overlap. */
+  const applyMusic = useCallback(
+    (on: boolean, broadcast: boolean) => {
+      musicQueue.current = musicQueue.current.then(async () => {
+        const call = callRef.current;
+        if (!call) return;
+        const send = () => {
+          const msg: SyncMessage = { type: 'peaklink-music', on };
+          call.sendAppMessage(msg, '*');
+        };
+        if (musicOnRef.current === on) {
+          if (broadcast) send();
+          return;
+        }
+        setMusicBusy(true);
+        const micWasOn = call.localAudio();
+        try {
+          if (on) {
+            const current = call.participants().local?.tracks?.audio?.persistentTrack;
+            micDeviceIdRef.current = current?.getSettings?.().deviceId || undefined;
+            const stream = await navigator.mediaDevices.getUserMedia({
+              audio: {
+                deviceId: micDeviceIdRef.current ? { exact: micDeviceIdRef.current } : undefined,
+                echoCancellation: false,
+                noiseSuppression: false,
+                autoGainControl: false,
+                channelCount: 2,
+              },
+            });
+            const track = stream.getAudioTracks()[0];
+            musicTrackRef.current = track;
+            await call.setInputDevicesAsync({ audioSource: track });
+            // Daily's 256 kbps stereo music audio only works when the call goes
+            // through its server, so switch the route for this call.
+            const res = await call.setNetworkTopology({ topology: 'sfu' });
+            if (res?.error) console.warn('Music Mode: could not switch to server route:', res.error);
+          } else {
+            let deviceId = micDeviceIdRef.current;
+            if (!deviceId) {
+              const { devices } = await call.enumerateDevices();
+              deviceId = devices.find((d) => d.kind === 'audioinput')?.deviceId;
+            }
+            await call.setInputDevicesAsync({ audioDeviceId: deviceId || null });
+            musicTrackRef.current?.stop();
+            musicTrackRef.current = null;
+            // Back to a direct, end-to-end encrypted route for a 1:1 call.
+            if (Object.keys(call.participants()).length <= 2) {
+              const res = await call.setNetworkTopology({ topology: 'peer' });
+              if (res?.error) console.warn('Music Mode: could not switch back to direct route:', res.error);
+            }
+          }
+          call.setLocalAudio(micWasOn);
+          musicOnRef.current = on;
+          setMusicOn(on);
+          setHeadphonesHint(on);
+          if (broadcast) send();
+        } catch {
+          setNotice(
+            on
+              ? "Couldn't turn on Music Mode. Check microphone permissions and try again."
+              : "Couldn't turn off Music Mode. Leave and rejoin to reset."
+          );
+        } finally {
+          setMusicBusy(false);
+          refresh();
+        }
+      });
+    },
+    [refresh]
+  );
+
+  /* Recording: feed every voice in the call into one mixed audio stream. */
+  const connectRecSources = useCallback(() => {
+    const ctx = audioCtxRef.current;
+    const dest = recDestRef.current;
+    const call = callRef.current;
+    if (!ctx || !dest || !call) return;
+    const tracks = Object.values(call.participants())
+      .map((p) => p.tracks?.audio?.persistentTrack)
+      .filter((t): t is MediaStreamTrack => !!t && t.readyState === 'live');
+    const want = new Set(tracks.map((t) => t.id));
+    recSourcesRef.current.forEach((node, id) => {
+      if (!want.has(id)) {
+        node.disconnect();
+        recSourcesRef.current.delete(id);
+      }
+    });
+    for (const t of tracks) {
+      if (recSourcesRef.current.has(t.id)) continue;
+      const node = ctx.createMediaStreamSource(new MediaStream([t]));
+      node.connect(dest);
+      recSourcesRef.current.set(t.id, node);
+    }
+  }, []);
+
+  const stopRecording = useCallback(() => {
+    const rec = recorderRef.current;
+    if (!rec) return;
+    recorderRef.current = null;
+    recordingRef.current = false;
+    setRecording(false);
+    if (rec.state !== 'inactive') rec.stop(); // onstop saves the file
+    try {
+      const msg: SyncMessage = { type: 'peaklink-recording', on: false };
+      callRef.current?.sendAppMessage(msg, '*');
+    } catch {
+      /* call already gone */
+    }
+  }, []);
+
+  const startRecording = async () => {
+    const call = callRef.current;
+    if (!call || recordingRef.current) return;
+    try {
+      const Ctx: typeof AudioContext = window.AudioContext || (window as any).webkitAudioContext;
+      const ctx = new Ctx();
+      await ctx.resume();
+      const dest = ctx.createMediaStreamDestination();
+      audioCtxRef.current = ctx;
+      recDestRef.current = dest;
+      connectRecSources();
+
+      const mime = pickRecorderMime();
+      const rec = new MediaRecorder(dest.stream, mime ? { mimeType: mime, audioBitsPerSecond: 128000 } : undefined);
+      const chunks: Blob[] = [];
+      rec.ondataavailable = (e) => {
+        if (e.data && e.data.size) chunks.push(e.data);
+      };
+      rec.onstop = () => {
+        const type = rec.mimeType || mime || 'audio/webm';
+        const blob = new Blob(chunks, { type });
+        const ext = type.includes('mp4') || type.includes('aac') ? 'm4a' : 'webm';
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = recordingFileName(ext);
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+        recSourcesRef.current.forEach((n) => n.disconnect());
+        recSourcesRef.current.clear();
+        ctx.close().catch(() => {});
+        if (audioCtxRef.current === ctx) {
+          audioCtxRef.current = null;
+          recDestRef.current = null;
+        }
+      };
+      rec.start(1000);
+      recorderRef.current = rec;
+      recordingRef.current = true;
+      setRecording(true);
+      const msg: SyncMessage = { type: 'peaklink-recording', on: true };
+      call.sendAppMessage(msg, '*');
+    } catch {
+      setNotice("Couldn't start recording on this device.");
+    }
+  };
+
   /* Create the call object and join. Depends only on the room URL. */
   useEffect(() => {
     let cancelled = false;
@@ -290,11 +519,29 @@ export default function CallRoom({
         if (existing) await existing.destroy();
         if (cancelled) return;
 
-        call = Daily.createCallObject();
+        // 'music' only takes effect while the call goes through Daily's server
+        // (Music Mode); normal 1:1 calls stay direct and unaffected.
+        call = Daily.createCallObject(
+          allowMusicMode ? { dailyConfig: { micAudioMode: 'music' } } : undefined
+        );
         callRef.current = call;
+        const thisCall = call;
 
         const onChange = () => refresh();
         call.on('participant-joined', onChange);
+        // Someone new joined: tell them what's already switched on.
+        call.on('participant-joined', (e: any) => {
+          const id = e?.participant?.session_id;
+          if (!id) return;
+          if (musicOnRef.current) thisCall.sendAppMessage({ type: 'peaklink-music', on: true }, id);
+          if (recordingRef.current) thisCall.sendAppMessage({ type: 'peaklink-recording', on: true }, id);
+        });
+        call.on('participant-left', () => setRemoteRecording(false));
+        call.on('app-message', (e: any) => {
+          const data = e?.data as SyncMessage | undefined;
+          if (data?.type === 'peaklink-music' && allowMusicMode) applyMusic(!!data.on, false);
+          else if (data?.type === 'peaklink-recording') setRemoteRecording(!!data.on);
+        });
         call.on('participant-updated', onChange);
         call.on('participant-left', onChange);
         call.on('joined-meeting', onChange);
@@ -315,6 +562,15 @@ export default function CallRoom({
         refresh();
         cbRef.current.onJoined?.();
 
+        // Links made with "Start in Music Mode" carry ?music=1.
+        try {
+          if (allowMusicMode && new URLSearchParams(window.location.search).get('music') === '1') {
+            applyMusic(true, true);
+          }
+        } catch {
+          /* ignore */
+        }
+
         try {
           const { devices } = await call.enumerateDevices();
           if (!cancelled) setCameraCount(devices.filter((d) => d.kind === 'videoinput').length);
@@ -334,13 +590,31 @@ export default function CallRoom({
 
     return () => {
       cancelled = true;
+      stopRecording(); // saves whatever was recorded
       const c = call;
       callRef.current = null;
       if (c) {
         c.leave().catch(() => {}).finally(() => c.destroy().catch(() => {}));
       }
+      musicTrackRef.current?.stop();
+      musicTrackRef.current = null;
+      musicOnRef.current = false;
     };
-  }, [roomUrl, refresh]);
+  }, [roomUrl, refresh, allowMusicMode, applyMusic, stopRecording]);
+
+  /* Keep the recording mix up to date when either side's microphone changes. */
+  const localAudioId = snap.local.audio?.id;
+  const remoteAudioId = snap.remote?.audio?.id;
+  useEffect(() => {
+    if (recording) connectRecSources();
+  }, [recording, localAudioId, remoteAudioId, connectRecSources]);
+
+  /* The headphones reminder fades after a few seconds. */
+  useEffect(() => {
+    if (!headphonesHint) return;
+    const t = setTimeout(() => setHeadphonesHint(false), 8000);
+    return () => clearTimeout(t);
+  }, [headphonesHint]);
 
   /* Remote audio. */
   const remoteAudio = snap.remote?.audio ?? null;
@@ -397,8 +671,13 @@ export default function CallRoom({
   const flipCamera = () =>
     callRef.current?.cycleCamera({ preferDifferentFacingMode: true }).catch(() => {});
   const leave = () => {
+    stopRecording();
     callRef.current?.leave().catch(() => {});
   };
+  const toggleMusic = () => {
+    if (!musicBusy) applyMusic(!musicOnRef.current, true);
+  };
+  const toggleRecording = () => (recordingRef.current ? stopRecording() : startRecording());
   const enableSound = () => {
     audioRef.current?.play().then(() => setSoundBlocked(false)).catch(() => {});
   };
@@ -508,6 +787,17 @@ export default function CallRoom({
         {!connected && <Banner>Connecting…</Banner>}
         {connected && !remotePresent && <Banner>Waiting for the other person to join…</Banner>}
         {notice && <Banner warn>{notice}</Banner>}
+        {(recording || remoteRecording) && (
+          <Banner warn>
+            ● {recording && remoteRecording
+              ? 'You and the other person are recording audio'
+              : recording
+                ? 'Recording audio (saved to this device)'
+                : 'The other person is recording audio'}
+          </Banner>
+        )}
+        {musicOn && <Banner>♪ Music Mode on · encrypted in transit</Banner>}
+        {headphonesHint && <Banner>🎧 Use headphones in Music Mode to avoid echo</Banner>}
         {hint && <Banner>Tap the small picture to swap views</Banner>}
         {debugMode && connected && (
           <Banner>
@@ -578,8 +868,9 @@ export default function CallRoom({
           bottom: 0,
           zIndex: 5,
           display: 'flex',
+          flexWrap: 'wrap',
           justifyContent: 'center',
-          gap: 14,
+          gap: 12,
           padding: '14px 12px max(18px, env(safe-area-inset-bottom))',
           background: 'linear-gradient(to top, rgba(0,0,0,0.65), rgba(0,0,0,0))',
         }}
@@ -598,6 +889,21 @@ export default function CallRoom({
         {remotePresent && (
           <RoundButton label="Swap big and small views" onClick={onSmallTap}>
             <SwapIcon />
+          </RoundButton>
+        )}
+        {allowMusicMode && connected && (
+          <RoundButton
+            label={musicOn ? 'Turn Music Mode off' : 'Turn Music Mode on'}
+            onClick={toggleMusic}
+            highlight={musicOn ? accent : undefined}
+            disabled={musicBusy}
+          >
+            <MusicIcon />
+          </RoundButton>
+        )}
+        {canRecord && connected && (
+          <RoundButton label={recording ? 'Stop recording and save' : 'Record audio'} onClick={toggleRecording}>
+            <RecordIcon on={recording} />
           </RoundButton>
         )}
         <RoundButton label="Leave call" onClick={leave} danger>
