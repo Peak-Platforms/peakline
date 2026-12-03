@@ -101,6 +101,7 @@
       row.appendChild(btn(g.intMuted ? 'Unmute interviewer on air' : 'Mute interviewer on air', g.intMuted ? 'dgp-air' : 'dgp-sec', function () { setAirMute(room, 'interviewer', !g.intMuted, this); }));
       row.appendChild(btn('Copy link', '', function () { copy(room); }));
       row.appendChild(btn('Copy interviewer link', 'dgp-sec', function () { copy(room, true); }));
+      row.appendChild(btn('Copy rear-camera link', 'dgp-sec', function () { copy(room, 'back'); }));
       row.appendChild(btn('Reconnect', 'dgp-sec', function () { reconnect(room); }));
       row.appendChild(btn('End guest', 'dgp-end', function () { endGuest(room); }));
       var st = document.createElement('div'); st.className = 'dgp-st' + (g.live ? ' live' : ''); st.textContent = g.state + (g.airMuted ? ' · GUEST MUTED ON AIR' : '') + (g.intMuted ? ' · INTERVIEWER MUTED ON AIR' : '');
@@ -164,8 +165,10 @@
   // The interviewer joins the same room with ?role=interviewer, so they can be muted separately.
   function copy(room, interviewer) {
     var g = guests[room]; if (!g) return;
-    var url = interviewer ? g.url + (g.url.indexOf('?') < 0 ? '?' : '&') + 'role=interviewer' : g.url;
-    var what = interviewer ? 'Interviewer link copied' : 'Link copied';
+    // interviewer: true = interviewer link, 'back' = guest link that starts on the phone's rear camera.
+    var sep = g.url.indexOf('?') < 0 ? '?' : '&';
+    var url = interviewer === 'back' ? g.url + sep + 'cam=back' : interviewer ? g.url + sep + 'role=interviewer' : g.url;
+    var what = interviewer === 'back' ? 'Rear-camera link copied' : interviewer ? 'Interviewer link copied' : 'Link copied';
     if (navigator.clipboard) navigator.clipboard.writeText(url).then(function () { say(what); }, function () { say('Select the link and copy it'); });
     else say('Select the link and copy it');
   }
