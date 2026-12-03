@@ -191,6 +191,7 @@ export default function CallPage() {
       logoUrl={branding?.photoUrl}
       startVideoOff={roomId.startsWith('g-')}
       allowMusicMode={!roomId.startsWith('g-')}
+      producerMute={roomId.startsWith('g-')}
       onJoined={handleJoined}
       onLeft={() => setStatus('left')}
       onError={(message) => {

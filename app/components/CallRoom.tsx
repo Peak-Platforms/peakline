@@ -22,6 +22,8 @@ type Props = {
   startVideoOff?: boolean;
   /** Show the Music Mode button (off for Director guest rooms). */
   allowMusicMode?: boolean;
+  /** Director guest rooms: the producer can mute this person on air. */
+  producerMute?: boolean;
 };
 
 type TrackInfo = { track: MediaStreamTrack | null; on: boolean };
@@ -36,7 +38,8 @@ const EMPTY: Snapshot = { local: { video: { track: null, on: false }, audio: nul
 /* Messages the two sides send each other over Daily's app-message channel. */
 type SyncMessage =
   | { type: 'peaklink-music'; on: boolean }
-  | { type: 'peaklink-recording'; on: boolean };
+  | { type: 'peaklink-recording'; on: boolean }
+  | { type: 'peaklink-onair-mute'; muted: boolean };
 
 function pickRecorderMime(): string {
   if (typeof MediaRecorder === 'undefined') return '';
@@ -287,6 +290,7 @@ export default function CallRoom({
   logoUrl = null,
   startVideoOff = false,
   allowMusicMode = true,
+  producerMute = false,
 }: Props) {
   const callRef = useRef<DailyCall | null>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
@@ -313,6 +317,17 @@ export default function CallRoom({
   const musicTrackRef = useRef<MediaStreamTrack | null>(null);
   const micDeviceIdRef = useRef<string | undefined>(undefined);
   const musicQueue = useRef<Promise<void>>(Promise.resolve());
+
+  /* Director "Mute on air": the producer can switch this person's mic off. */
+  const [producerMuted, setProducerMuted] = useState(false);
+  const producerMutedRef = useRef(false);
+  const applyProducerMute = useCallback((muted: boolean) => {
+    if (producerMutedRef.current === muted) return;
+    producerMutedRef.current = muted;
+    setProducerMuted(muted);
+    const call = callRef.current;
+    if (call) call.setLocalAudio(!muted);
+  }, []);
 
   /* Local audio recording (saved on this device only). */
   const [recording, setRecording] = useState(false);
@@ -541,7 +556,15 @@ export default function CallRoom({
           const data = e?.data as SyncMessage | undefined;
           if (data?.type === 'peaklink-music' && allowMusicMode) applyMusic(!!data.on, false);
           else if (data?.type === 'peaklink-recording') setRemoteRecording(!!data.on);
+          else if (data?.type === 'peaklink-onair-mute' && producerMute) applyProducerMute(!!data.muted);
         });
+        // The mute is also saved on the room, so it holds if the guest rejoins.
+        if (producerMute) {
+          call.on('meeting-session-state-updated', (e: any) => {
+            const d = e?.meetingSessionState?.data;
+            if (d && typeof d.onAirMuted === 'boolean') applyProducerMute(d.onAirMuted);
+          });
+        }
         call.on('participant-updated', onChange);
         call.on('participant-left', onChange);
         call.on('joined-meeting', onChange);
@@ -561,6 +584,15 @@ export default function CallRoom({
         setConnected(true);
         refresh();
         cbRef.current.onJoined?.();
+
+        if (producerMute) {
+          try {
+            const d: any = call.meetingSessionState()?.data;
+            if (d?.onAirMuted === true) applyProducerMute(true);
+          } catch {
+            /* ignore */
+          }
+        }
 
         // Links made with "Start in Music Mode" carry ?music=1.
         try {
@@ -600,7 +632,7 @@ export default function CallRoom({
       musicTrackRef.current = null;
       musicOnRef.current = false;
     };
-  }, [roomUrl, refresh, allowMusicMode, applyMusic, stopRecording]);
+  }, [roomUrl, refresh, allowMusicMode, producerMute, applyMusic, applyProducerMute, stopRecording]);
 
   /* Keep the recording mix up to date when either side's microphone changes. */
   const localAudioId = snap.local.audio?.id;
@@ -666,7 +698,13 @@ export default function CallRoom({
     if (!remotePresent) setSwapped(false);
   }, [remotePresent]);
 
-  const toggleMic = () => callRef.current?.setLocalAudio(!callRef.current.localAudio());
+  const toggleMic = () => {
+    if (producerMutedRef.current) {
+      setNotice('The producer has muted you on air. They will unmute you when it is your turn.');
+      return;
+    }
+    callRef.current?.setLocalAudio(!callRef.current.localAudio());
+  };
   const toggleCam = () => callRef.current?.setLocalVideo(!callRef.current.localVideo());
   const flipCamera = () =>
     callRef.current?.cycleCamera({ preferDifferentFacingMode: true }).catch(() => {});
@@ -796,6 +834,7 @@ export default function CallRoom({
                 : 'The other person is recording audio'}
           </Banner>
         )}
+        {producerMuted && <Banner warn>🔇 The producer has muted you on air</Banner>}
         {musicOn && <Banner>♪ Music Mode on · encrypted in transit</Banner>}
         {headphonesHint && <Banner>🎧 Use headphones in Music Mode to avoid echo</Banner>}
         {hint && <Banner>Tap the small picture to swap views</Banner>}
@@ -875,7 +914,12 @@ export default function CallRoom({
           background: 'linear-gradient(to top, rgba(0,0,0,0.65), rgba(0,0,0,0))',
         }}
       >
-        <RoundButton label={micOn ? 'Mute microphone' : 'Unmute microphone'} onClick={toggleMic} active={micOn}>
+        <RoundButton
+          label={producerMuted ? 'Muted by the producer' : micOn ? 'Mute microphone' : 'Unmute microphone'}
+          onClick={toggleMic}
+          active={micOn}
+          disabled={producerMuted}
+        >
           {micOn ? <MicIcon /> : <MicOffIcon />}
         </RoundButton>
         <RoundButton label={camOn ? 'Turn camera off' : 'Turn camera on'} onClick={toggleCam} active={camOn}>
