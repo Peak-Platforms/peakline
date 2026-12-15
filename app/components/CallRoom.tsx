@@ -27,7 +27,20 @@ type Props = {
   allowMusicMode?: boolean;
   /** Director guest rooms: the producer can mute this person on air. */
   producerMute?: boolean;
+  /** Show the Background button (blur or a picture behind you). Off for Director guest rooms for now. */
+  allowBackgrounds?: boolean;
 };
+
+/* Backgrounds: Daily replaces or blurs what's behind the person, on their own device.
+   Pictures live in /public/backgrounds. */
+const BACKGROUNDS: { id: string; label: string; file?: string }[] = [
+  { id: 'none', label: 'None' },
+  { id: 'blur', label: 'Blur' },
+  { id: 'peak-navy', label: 'Peak Navy', file: '/backgrounds/peak-navy.jpg' },
+  { id: 'warm-studio', label: 'Warm Studio', file: '/backgrounds/warm-studio.jpg' },
+  { id: 'clean-light', label: 'Clean Light', file: '/backgrounds/clean-light.jpg' },
+];
+const BG_KEY = 'peaklink-background';
 
 type TrackInfo = { track: MediaStreamTrack | null; on: boolean };
 
@@ -226,6 +239,13 @@ const RecordIcon = ({ on }: { on: boolean }) => (
     )}
   </svg>
 );
+const BackgroundIcon = () => (
+  <svg {...iconProps}>
+    <rect x="2" y="4" width="20" height="16" rx="2" />
+    <path d="M2 16l5-5 4 4 3-3 8 8" />
+    <circle cx="12" cy="10" r="2.5" />
+  </svg>
+);
 const LeaveIcon = () => (
   <svg {...iconProps}>
     <path d="M3 14c5-5 13-5 18 0l-2.5 2.5-3-1.5v-2.5a11 11 0 0 0-7 0V15l-3 1.5L3 14z" />
@@ -295,6 +315,7 @@ export default function CallRoom({
   startVideoOff = false,
   allowMusicMode = true,
   producerMute = false,
+  allowBackgrounds = true,
   guestRoomId,
 }: Props) {
   const callRef = useRef<DailyCall | null>(null);
@@ -358,6 +379,39 @@ export default function CallRoom({
     mainCallRef: callRef,
     producerMutedRef,
   });
+
+  /* Background (blur or picture). Only shown where Daily says this browser can do it. */
+  const canBackground = allowBackgrounds && !guestRoomId;
+  const [bgSupported, setBgSupported] = useState(false);
+  const [bgChoice, setBgChoice] = useState('none');
+  const [bgOpen, setBgOpen] = useState(false);
+  const [bgBusy, setBgBusy] = useState(false);
+
+  const applyBackground = useCallback(async (id: string) => {
+    const call = callRef.current;
+    if (!call) return;
+    const choice = BACKGROUNDS.find((b) => b.id === id) || BACKGROUNDS[0];
+    const processor: any =
+      choice.id === 'blur'
+        ? { type: 'background-blur', config: { strength: 0.6 } }
+        : choice.file
+          ? { type: 'background-image', config: { source: window.location.origin + choice.file } }
+          : { type: 'none' };
+    setBgBusy(true);
+    try {
+      await call.updateInputSettings({ video: { processor } });
+      setBgChoice(choice.id);
+      try {
+        localStorage.setItem(BG_KEY, choice.id);
+      } catch {
+        /* private browsing */
+      }
+    } catch {
+      setNotice("Couldn't change the background on this device.");
+    } finally {
+      setBgBusy(false);
+    }
+  }, []);
 
   /* Local audio recording (saved on this device only). */
   const [recording, setRecording] = useState(false);
@@ -652,6 +706,19 @@ export default function CallRoom({
           }
         }
 
+        // Background: only where this browser supports it (not phones), and restore the last choice.
+        if (canBackground) {
+          try {
+            const info = Daily.supportedBrowser();
+            const ok = !!info?.supportsVideoProcessing && !info?.mobile;
+            if (!cancelled) setBgSupported(ok);
+            const saved = ok ? localStorage.getItem(BG_KEY) : null;
+            if (saved && saved !== 'none' && BACKGROUNDS.some((b) => b.id === saved)) applyBackground(saved);
+          } catch {
+            /* button stays hidden */
+          }
+        }
+
         // Links made with "Start in Music Mode" carry ?music=1.
         try {
           if (allowMusicMode && new URLSearchParams(window.location.search).get('music') === '1') {
@@ -690,7 +757,7 @@ export default function CallRoom({
       musicTrackRef.current = null;
       musicOnRef.current = false;
     };
-  }, [roomUrl, refresh, allowMusicMode, producerMute, applyMusic, applyProducerMute, stopRecording, guestRoomId]);
+  }, [roomUrl, refresh, allowMusicMode, producerMute, applyMusic, applyProducerMute, stopRecording, guestRoomId, canBackground, applyBackground]);
 
   /* Keep the recording mix up to date when either side's microphone changes. */
   const localAudioId = snap.local.audio?.id;
@@ -1028,6 +1095,69 @@ export default function CallRoom({
         </button>
       )}
 
+      {bgOpen && (
+        <div
+          style={{
+            position: 'absolute',
+            left: '50%',
+            transform: 'translateX(-50%)',
+            bottom: 'calc(max(18px, env(safe-area-inset-bottom)) + 76px)',
+            zIndex: 6,
+            width: 'min(520px, calc(100% - 24px))',
+            padding: 12,
+            borderRadius: 14,
+            background: 'rgba(20,20,20,0.92)',
+            boxShadow: '0 6px 24px rgba(0,0,0,0.5)',
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+            <span style={{ fontSize: 14, fontWeight: 600 }}>Background</span>
+            <button
+              type="button"
+              onClick={() => setBgOpen(false)}
+              style={{ width: 'auto', margin: 0, padding: '4px 10px', border: 'none', borderRadius: 8, background: 'rgba(255,255,255,0.14)', color: '#fff', fontSize: 13, cursor: 'pointer' }}
+            >
+              Done
+            </button>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(88px, 1fr))', gap: 8 }}>
+            {BACKGROUNDS.map((b) => {
+              const on = bgChoice === b.id;
+              return (
+                <button
+                  key={b.id}
+                  type="button"
+                  disabled={bgBusy}
+                  onClick={() => applyBackground(b.id)}
+                  style={{
+                    width: '100%',
+                    margin: 0,
+                    padding: 0,
+                    aspectRatio: '16 / 9',
+                    borderRadius: 8,
+                    border: on ? `3px solid ${accent}` : '2px solid rgba(255,255,255,0.25)',
+                    background: b.file ? `center / cover no-repeat url(${b.file})` : '#2b3442',
+                    color: '#fff',
+                    fontSize: 12,
+                    fontWeight: 600,
+                    display: 'flex',
+                    alignItems: 'flex-end',
+                    justifyContent: 'center',
+                    cursor: bgBusy ? 'default' : 'pointer',
+                    overflow: 'hidden',
+                  }}
+                >
+                  <span style={{ width: '100%', padding: '2px 0', background: 'rgba(0,0,0,0.55)' }}>{b.label}</span>
+                </button>
+              );
+            })}
+          </div>
+          <div style={{ marginTop: 8, fontSize: 11, color: 'rgba(255,255,255,0.6)' }}>
+            Only the other person sees it once your camera is on. Edges may shimmer; good light helps.
+          </div>
+        </div>
+      )}
+
       {/* Controls */}
       <div
         style={{
@@ -1063,6 +1193,15 @@ export default function CallRoom({
         {remotePresent && (
           <RoundButton label="Swap big and small views" onClick={onSmallTap}>
             <SwapIcon />
+          </RoundButton>
+        )}
+        {canBackground && bgSupported && connected && (
+          <RoundButton
+            label="Choose background"
+            onClick={() => setBgOpen((o) => !o)}
+            highlight={bgChoice !== 'none' ? accent : undefined}
+          >
+            <BackgroundIcon />
           </RoundButton>
         )}
         {allowMusicMode && connected && (
