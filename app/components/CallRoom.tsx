@@ -383,6 +383,8 @@ export default function CallRoom({
   /* Background (blur or picture). Only shown where Daily says this browser can do it. */
   const canBackground = allowBackgrounds && !guestRoomId;
   const [bgSupported, setBgSupported] = useState(false);
+  const [bgShow, setBgShow] = useState(false); // laptops/desktops: button always shown
+  const [bgWhy, setBgWhy] = useState('');
   const [bgChoice, setBgChoice] = useState('none');
   const [bgOpen, setBgOpen] = useState(false);
   const [bgBusy, setBgBusy] = useState(false);
@@ -711,7 +713,15 @@ export default function CallRoom({
           try {
             const info = Daily.supportedBrowser();
             const ok = !!info?.supportsVideoProcessing && !info?.mobile;
-            if (!cancelled) setBgSupported(ok);
+            if (!cancelled) {
+              setBgSupported(ok);
+              setBgShow(!info?.mobile);
+              setBgWhy(
+                `Backgrounds aren't available in this browser on this computer (${info?.name || 'browser'} ${
+                  info?.version || ''
+                }). They need graphics acceleration; try Chrome or Edge on a laptop or desktop with it turned on.`
+              );
+            }
             const saved = ok ? localStorage.getItem(BG_KEY) : null;
             if (saved && saved !== 'none' && BACKGROUNDS.some((b) => b.id === saved)) applyBackground(saved);
           } catch {
@@ -1195,10 +1205,10 @@ export default function CallRoom({
             <SwapIcon />
           </RoundButton>
         )}
-        {canBackground && bgSupported && connected && (
+        {canBackground && bgShow && connected && (
           <RoundButton
             label="Choose background"
-            onClick={() => setBgOpen((o) => !o)}
+            onClick={() => (bgSupported ? setBgOpen((o) => !o) : setNotice(bgWhy))}
             highlight={bgChoice !== 'none' ? accent : undefined}
           >
             <BackgroundIcon />
