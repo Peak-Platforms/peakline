@@ -36,8 +36,9 @@ export async function POST(req: Request) {
   if (!presence.ok) return json(req, { error: 'daily_error' }, 502);
   const people = ((await presence.json().catch(() => ({}))).data || []) as any[];
 
-  // Newest arrival wins, so a guest who rejoins is picked up automatically.
-  const guest = people.sort((a, b) => (b.joinTime || '').localeCompare(a.joinTime || ''))[0];
+  // The interviewer is never the picture. Among guests, the newest arrival wins,
+  // so a guest who rejoins is picked up automatically.
+  const guest = people.filter((p) => p.userName !== 'interviewer').sort((a, b) => (b.joinTime || '').localeCompare(a.joinTime || ''))[0];
   if (!guest?.id) return json(req, { error: 'guest_not_here' }, 409);
 
   const key = streamKeyFor(school, parsed.suffix);
@@ -53,7 +54,9 @@ export async function POST(req: Request) {
     videoBitrate: 1000,
     audioBitrate: 64,
     maxDuration: GUEST_LINK_HOURS * 60 * 60,
-    layout: { preset: 'single-participant', session_id: guest.id },
+    // Picture: the guest only. Sound: everyone in the room, including an interviewer
+    // who joins after the stream has started.
+    layout: { preset: 'default', participants: { video: [guest.id], audio: ['*'] } },
   });
 
   if (!res.ok) {

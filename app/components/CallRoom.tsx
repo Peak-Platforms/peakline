@@ -692,7 +692,9 @@ export default function CallRoom({
           if (!cancelled) cbRef.current.onLeft?.();
         });
 
-        await call.join({ url: roomUrl, startVideoOff });
+        // Named so the Director stream can tell the interviewer from the guest.
+        const interviewer = !!guestRoomId && producerRole.current === 'interviewer';
+        await call.join({ url: roomUrl, startVideoOff, ...(interviewer ? { userName: 'interviewer' } : {}) });
         if (cancelled) return;
 
         setConnected(true);
