@@ -59,6 +59,13 @@
     '.dgp-st{margin-top:5px;color:#9ab}.dgp-st.live{color:#f87171;font-weight:600}' +
     '#dgp button.dgp-talk{background:#dc2626;box-shadow:0 0 10px rgba(220,38,38,.6)}' +
     '#dgpIc select{background:#0c0c0c;color:#ddd;border:1px solid #333;border-radius:5px;padding:4px;font-size:12px}';
+  css.textContent +=
+    '#dgp .dgp-h{padding:3px 10px}#dgp .dgp-b{padding:6px 8px}' +
+    '#dgp .dgp-new{width:150px}#dgp .dgp-new input{margin-bottom:4px}' +
+    '#dgpList .dgp-g{width:158px;padding:5px}#dgpList .dgp-g.more{width:280px}' +
+    '#dgp .dgp-top{display:flex;justify-content:space-between;gap:6px;white-space:nowrap;overflow:hidden}' +
+    '#dgp .dgp-top .dgp-st{margin:0}#dgp .dgp-g .dgp-row{margin-top:4px;gap:4px}' +
+    '#dgp .dgp-g button{padding:4px 7px}#dgpIcBtn{flex:none}';
   document.head.appendChild(css);
 
   var box = document.createElement('div');
@@ -66,7 +73,7 @@
   box.innerHTML =
     '<div class="dgp-h"><b>GUESTS</b><span id="dgpCount" style="color:#888">0</span><span id="dgpMin" style="color:#aaa">&#9650; Open</span></div>' +
     '<div class="dgp-b"><div class="dgp-new"><input id="dgpName" maxlength="40" placeholder="Guest name (shows on their tile)"><button id="dgpInvite">+ Invite guest</button>' +
-    '<div style="margin-top:8px;color:#777">The guest\'s picture appears as a tile a few seconds after they join. The link and call last up to 6 hours. Press End guest when you finish.</div></div><div id="dgpList"></div><div id="dgpIc" class="dgp-g"></div></div>';
+    '</div><div id="dgpList"></div><button id="dgpIcBtn" class="dgp-sec">Intercom</button><div id="dgpIc" class="dgp-g" style="display:none"></div></div>';
   document.body.appendChild(box);
   var shown = 0;
   function label() { document.getElementById('dgpMin').innerHTML = box.classList.contains('open') ? '&#9660; Minimize' : '&#9650; Open'; }
@@ -75,6 +82,9 @@
     label();
   });
   document.getElementById('dgpInvite').addEventListener('click', invite);
+  document.getElementById('dgpIcBtn').addEventListener('click', function () {
+    showIc = !showIc; document.getElementById('dgpIc').style.display = showIc ? 'block' : 'none';
+  });
 
   async function call(path, body) {
     var url = path.charAt(0) === '/' ? base + path : API + '/' + path;
@@ -87,6 +97,7 @@
     return { ok: r.ok, status: r.status, j: j };
   }
 
+  var openRoom = null, showIc = false;
   function draw() {
     var rooms = Object.keys(guests);
     document.getElementById('dgpCount').textContent = rooms.length;
@@ -115,7 +126,21 @@
       row.appendChild(btn('Reconnect', 'dgp-sec', function () { reconnect(room); }));
       row.appendChild(btn('End guest', 'dgp-end', function () { endGuest(room); }));
       var st = document.createElement('div'); st.className = 'dgp-st' + (g.live ? ' live' : ''); st.textContent = g.state + (g.airMuted ? ' · GUEST MUTED ON AIR' : '') + (g.intMuted ? ' · INTERVIEWER MUTED ON AIR' : '');
-      card.appendChild(title); card.appendChild(inp); card.appendChild(row); card.appendChild(st);
+      // Thin strip: name, short status, Mute on air. Everything else opens on "More".
+      var more = openRoom === room;
+      var head = document.createElement('div'); head.className = 'dgp-top';
+      var tag = document.createElement('span'); tag.className = 'dgp-st' + (g.live ? ' live' : ''); tag.title = st.textContent;
+      tag.textContent = g.live ? 'LIVE' : /^Problem|expired|Sign in|Cannot/.test(g.state) ? 'CHECK' : 'Waiting';
+      head.appendChild(title); head.appendChild(tag);
+      var quick = document.createElement('div'); quick.className = 'dgp-row';
+      quick.appendChild(btn(g.airMuted ? 'Unmute on air' : 'Mute on air', g.airMuted ? 'dgp-air' : '', function () { setAirMute(room, 'guest', !g.airMuted, this); }));
+      quick.appendChild(btn(more ? 'Less' : 'More', 'dgp-sec', function () { openRoom = more ? null : room; draw(); }));
+      card.appendChild(head); card.appendChild(quick);
+      if (more) {
+        card.className += ' more';
+        Array.prototype.slice.call(row.children).forEach(function (b) { if (/guest on air$/.test(b.textContent)) b.remove(); });
+        card.appendChild(inp); card.appendChild(row); card.appendChild(st);
+      }
       list.appendChild(card);
     });
   }
