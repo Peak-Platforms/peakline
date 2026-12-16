@@ -3,7 +3,7 @@
 
 import { NextResponse } from 'next/server';
 
-export const MAX_GUESTS = Number(process.env.DIRECTOR_MAX_GUESTS || 3);
+export const MAX_GUESTS = Number(process.env.DIRECTOR_MAX_GUESTS || 5);
 export const GUEST_LINK_HOURS = 6;
 export const GUEST_ROOM_PREFIX = 'g-';
 
