@@ -40,14 +40,18 @@
 
   var css = document.createElement('style');
   css.textContent =
-    '#dgp{position:fixed;right:12px;bottom:12px;z-index:9999;width:290px;font:12px/1.35 system-ui,sans-serif;background:#151515;color:#ddd;border:1px solid #333;border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.5)}' +
+    '#dgp{position:fixed;right:104px;bottom:12px;z-index:9999;width:230px;font:12px/1.35 system-ui,sans-serif;background:#151515;color:#ddd;border:1px solid #333;border-radius:10px;box-shadow:0 6px 24px rgba(0,0,0,.5)}' +
     '#dgp .dgp-h{display:flex;align-items:center;gap:8px;padding:8px 10px;cursor:pointer}' +
     '#dgp .dgp-h b{flex:1;letter-spacing:.08em;font-size:11px;color:#aaa}' +
     '#dgp .dgp-b{padding:8px 10px;display:none;border-top:1px solid #2a2a2a}' +
-    '#dgp.open .dgp-b{display:block}' +
+    '#dgp.open{left:12px;width:auto}' +
+    '#dgp.open .dgp-b{display:flex;gap:8px;align-items:flex-start;overflow:auto;max-height:44vh}' +
+    '#dgp .dgp-new{flex:none;width:170px}#dgp .dgp-new button{width:100%}' +
+    '#dgpList{display:flex;gap:8px;align-items:flex-start}' +
+    '#dgpList .dgp-g,#dgpIc{flex:none;width:270px;box-sizing:border-box}' +
     '#dgp button{background:#2a7de1;color:#fff;border:0;border-radius:6px;padding:5px 10px;font-size:12px;cursor:pointer}' +
     '#dgp button.dgp-air{background:#b45309}#dgp button.dgp-sec{background:#333}#dgp button.dgp-end{background:#8a2b2b}#dgp button:disabled{opacity:.5;cursor:default}' +
-    '.dgp-g{border:1px solid #2d2d2d;border-radius:8px;padding:7px;margin-top:8px}' +
+    '.dgp-g{border:1px solid #2d2d2d;border-radius:8px;padding:7px}' +
     '#dgpName{width:100%;box-sizing:border-box;background:#0c0c0c;color:#ddd;border:1px solid #333;border-radius:5px;padding:5px 7px;font-size:12px;margin-bottom:6px}' +
     '.dgp-g b{cursor:pointer}' +
     '.dgp-g input{width:100%;box-sizing:border-box;background:#0c0c0c;color:#ccc;border:1px solid #333;border-radius:5px;padding:4px 6px;font-size:11px}' +
@@ -60,11 +64,16 @@
   var box = document.createElement('div');
   box.id = 'dgp';
   box.innerHTML =
-    '<div class="dgp-h"><b>GUESTS</b><span id="dgpCount" style="color:#888">0</span></div>' +
-    '<div class="dgp-b"><input id="dgpName" maxlength="40" placeholder="Guest name (shows on their tile)"><button id="dgpInvite">+ Invite guest</button><div id="dgpList"></div><div id="dgpIc" class="dgp-g"></div>' +
-    '<div style="margin-top:8px;color:#777">The guest\'s picture appears as a tile a few seconds after they join. The link and call last up to 6 hours. Press End guest when you finish.</div></div>';
+    '<div class="dgp-h"><b>GUESTS</b><span id="dgpCount" style="color:#888">0</span><span id="dgpMin" style="color:#aaa">&#9650; Open</span></div>' +
+    '<div class="dgp-b"><div class="dgp-new"><input id="dgpName" maxlength="40" placeholder="Guest name (shows on their tile)"><button id="dgpInvite">+ Invite guest</button>' +
+    '<div style="margin-top:8px;color:#777">The guest\'s picture appears as a tile a few seconds after they join. The link and call last up to 6 hours. Press End guest when you finish.</div></div><div id="dgpList"></div><div id="dgpIc" class="dgp-g"></div></div>';
   document.body.appendChild(box);
-  box.querySelector('.dgp-h').addEventListener('click', function () { box.classList.toggle('open'); });
+  var shown = 0;
+  function label() { document.getElementById('dgpMin').innerHTML = box.classList.contains('open') ? '&#9660; Minimize' : '&#9650; Open'; }
+  box.querySelector('.dgp-h').addEventListener('click', function () {
+    box.classList.toggle('open');
+    label();
+  });
   document.getElementById('dgpInvite').addEventListener('click', invite);
 
   async function call(path, body) {
@@ -81,7 +90,8 @@
   function draw() {
     var rooms = Object.keys(guests);
     document.getElementById('dgpCount').textContent = rooms.length;
-    if (rooms.length) box.classList.add('open');
+    if (rooms.length > shown) box.classList.add('open');
+    shown = rooms.length; label();
     var list = document.getElementById('dgpList');
     list.innerHTML = '';
     rooms.forEach(function (room, i) {
