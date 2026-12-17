@@ -75,6 +75,9 @@
     '#feedGrid .cam-card[data-key*="_src_grp"]{grid-column:span 2;grid-row:span 2}' +
     '#feedGrid .cam-card[data-key*="_src_grp"] .cam-video-wrap{aspect-ratio:auto;height:max(230px,calc(100vh - 460px))}' +
     '#feedGrid .cam-card[data-key*="_src_grp"] video{object-fit:contain}';
+  // With two group rooms on screen, each stays wide but only one row high.
+  var two = '#feedGrid:has(.cam-card[data-key*="_src_grp"] ~ .cam-card[data-key*="_src_grp"]) .cam-card[data-key*="_src_grp"]';
+  css.textContent += two + '{grid-row:auto}' + two + ' .cam-video-wrap{height:max(130px,calc((100vh - 500px) / 2))}';
   document.head.appendChild(css);
 
   var box = document.createElement('div');
@@ -174,7 +177,7 @@
     var g = guests[room];
     var card = document.createElement('div'); card.className = 'dgp-g group';
     var head = document.createElement('div'); head.className = 'dgp-top';
-    var title = document.createElement('b'); title.textContent = 'Group room';
+    var title = document.createElement('b'); title.textContent = g.name || 'Group room';
     var tag = document.createElement('span'); tag.className = 'dgp-st' + (g.live ? ' live' : ''); tag.title = g.state;
     tag.textContent = g.live ? 'LIVE' : /^Problem|expired|Sign in|Cannot/.test(g.state) ? 'CHECK' : 'Waiting';
     head.appendChild(title); head.appendChild(tag); card.appendChild(head);
@@ -182,7 +185,7 @@
     links.appendChild(btn('Guest link', '', function () { copy(room); }));
     links.appendChild(btn('Host link', 'dgp-sec', function () { copy(room, 'host'); }));
     links.appendChild(btn('Reconnect', 'dgp-sec', function () { reconnect(room); }));
-    links.appendChild(btn('End', 'dgp-end', function () { if (confirm('End the group room for everyone?')) endGuest(room); }));
+    links.appendChild(btn('End', 'dgp-end', function () { if (confirm('End ' + (g.name || 'the group room') + ' for everyone in it?')) endGuest(room); }));
     card.appendChild(links);
     var ps = document.createElement('div'); ps.className = 'dgp-ps';
     (g.people || []).forEach(function (p) {
@@ -209,19 +212,21 @@
     draw();
   }
 
-  // Every few seconds, ask who is in the group room.
-  setInterval(async function () {
-    var room = Object.keys(guests).filter(function (r) { return guests[r].group; })[0];
-    if (!room || !pw()) return;
-    try {
-      var r = await call('people', { room: room });
-      var g = guests[room]; if (!g || !r.ok) return;
-      var list = r.j.people || [];
-      if (JSON.stringify(list) === JSON.stringify(g.people)) return;
-      // Everyone left, so the stream stopped: start watching for them again.
-      if (!list.length && g.live) { g.live = false; g.state = 'Waiting for guests to join...'; watch(room); }
-      g.people = list; draw();
-    } catch (e) {}
+  // Every few seconds, ask who is in each group room.
+  setInterval(function () {
+    if (!pw()) return;
+    Object.keys(guests).forEach(async function (room) {
+      if (!guests[room].group) return;
+      try {
+        var r = await call('people', { room: room });
+        var g = guests[room]; if (!g || !r.ok) return;
+        var list = r.j.people || [];
+        if (JSON.stringify(list) === JSON.stringify(g.people)) return;
+        // Everyone left, so the stream stopped: start watching for them again.
+        if (!list.length && g.live) { g.live = false; g.state = 'Waiting for guests to join...'; watch(room); }
+        g.people = list; draw();
+      } catch (e) {}
+    });
   }, 4000);
 
   // Each second: apply Mute/Listen to the guest's tile and put the guest's name on it.
@@ -312,7 +317,8 @@
   async function invite() {
     if (!pw()) { say('Sign in first (password box at top)'); return; }
     var group = mode === 'group';
-    if (group && Object.keys(guests).some(function (r) { return guests[r].group; })) { say('The group room is already open'); return; }
+    var open = Object.keys(guests).filter(function (r) { return guests[r].group; }).map(function (r) { return guests[r].name; });
+    if (group && open.length >= 2) { say('Both group rooms are already open'); return; }
     var b = document.getElementById('dgpInvite'); b.disabled = true;
     try {
       var r = await call('create', { group: group });
@@ -322,7 +328,7 @@
       }
       var nameBox = document.getElementById('dgpName');
       var name = (nameBox.value || '').trim().slice(0, 40);
-      if (group) name = 'Group';
+      if (group) name = open.indexOf('Group 1') < 0 ? 'Group 1' : 'Group 2';
       else nameBox.value = '';
       guests[r.j.room] = { url: r.j.guestUrl, at: Date.now(), group: group, muted: {}, people: [], name: name, state: 'Waiting for guest to join...', live: false, timer: null };
       save(); draw(); watch(r.j.room); copy(r.j.room);
