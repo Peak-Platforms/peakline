@@ -62,7 +62,16 @@ export async function POST(req: Request) {
     // who joins after the stream has started.
     // Group rooms: no participant list, so Daily's grid takes in whoever joins or leaves.
     layout: group
-      ? { preset: 'default' }
+      ? {
+          preset: 'custom',
+          composition_id: 'daily:baseline',
+          // People with their camera off are heard but get no blank square.
+          composition_params: {
+            mode: 'grid',
+            'videoSettings.omitPausedVideo': true,
+            'videoSettings.omitAudioOnly': true,
+          },
+        }
       : { preset: 'default', participants: { video: [guest.id], audio: ['*'] } },
   });
 
