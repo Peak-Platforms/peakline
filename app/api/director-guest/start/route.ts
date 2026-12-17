@@ -4,6 +4,7 @@ import {
   cleanSchool,
   dailyGet,
   dailyPost,
+  isGroupRoom,
   json,
   parseGuestRoom,
   preflight,
@@ -39,7 +40,10 @@ export async function POST(req: Request) {
   // The interviewer is never the picture. Among guests, the newest arrival wins,
   // so a guest who rejoins is picked up automatically.
   const guest = people.filter((p) => p.userName !== 'interviewer').sort((a, b) => (b.joinTime || '').localeCompare(a.joinTime || ''))[0];
-  if (!guest?.id) return json(req, { error: 'guest_not_here' }, 409);
+  const group = isGroupRoom(room);
+  if (!guest?.id && !group) return json(req, { error: 'guest_not_here' }, 409);
+
+  if (group && !people.length) return json(req, { error: 'guest_not_here' }, 409);
 
   const key = streamKeyFor(school, parsed.suffix);
 
@@ -56,7 +60,10 @@ export async function POST(req: Request) {
     maxDuration: GUEST_LINK_HOURS * 60 * 60,
     // Picture: the guest only. Sound: everyone in the room, including an interviewer
     // who joins after the stream has started.
-    layout: { preset: 'default', participants: { video: [guest.id], audio: ['*'] } },
+    // Group rooms: no participant list, so Daily's grid takes in whoever joins or leaves.
+    layout: group
+      ? { preset: 'default' }
+      : { preset: 'default', participants: { video: [guest.id], audio: ['*'] } },
   });
 
   if (!res.ok) {

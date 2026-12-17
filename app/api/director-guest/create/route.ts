@@ -29,7 +29,9 @@ export async function POST(req: Request) {
     return json(req, { error: 'too_many_guests', message: `Up to ${MAX_GUESTS} guests at a time.` }, 409);
   }
 
-  const suffix = Math.random().toString(36).slice(2, 8);
+  // Group room: everyone joins one link and hears and sees each other.
+  const group = body.group === true;
+  const suffix = (group ? 'grp' : '') + Math.random().toString(36).slice(2, 8).padEnd(6, '0');
   const roomName = `${GUEST_ROOM_PREFIX}${school}-${suffix}`;
 
   const res = await dailyPost('/rooms', {
@@ -38,7 +40,8 @@ export async function POST(req: Request) {
       // The link works for 2 hours, and the guest can leave and come back inside that time.
       exp: Math.round(Date.now() / 1000) + GUEST_LINK_HOURS * 60 * 60,
       eject_at_room_exp: true,
-      max_participants: 4,
+      // Group: the guests, the host, and two spare places for someone who is rejoining.
+      max_participants: group ? MAX_GUESTS + 3 : 4,
       enable_recording: false,
     },
   });

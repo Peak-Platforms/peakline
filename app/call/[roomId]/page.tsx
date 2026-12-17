@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useParams } from 'next/navigation';
 import CallRoom from '../../components/CallRoom';
+import GroupRoom from '../../components/GroupRoom';
 
 type Status = 'loading' | 'error' | 'ready' | 'joining' | 'in-call' | 'left';
 
@@ -179,6 +180,22 @@ export default function CallPage() {
 
         <BrandingFooter branding={branding} />
       </div>
+    );
+  }
+
+  // Director group room: everyone sees and hears each other.
+  if (/^g-.+-grp[a-z0-9]{6}$/.test(roomId)) {
+    return (
+      <GroupRoom
+        roomUrl={roomUrl!}
+        accent={accent}
+        onJoined={handleJoined}
+        onLeft={() => setStatus('left')}
+        onError={(message) => {
+          setErrorMessage(message);
+          setStatus('error');
+        }}
+      />
     );
   }
 

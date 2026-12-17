@@ -107,6 +107,9 @@ export function streamKeyFor(school: string, suffix: string) {
   return `${school}_src_${suffix}`;
 }
 
+// A group room is one room everybody shares. Its random part starts with "grp".
+export const isGroupRoom = (roomId: string) => /-grp[a-z0-9]{6}$/.test(roomId);
+
 // How many guest rooms this station has open right now.
 export async function countActiveGuests(school: string): Promise<number> {
   const r = await dailyGet('/rooms?limit=100');

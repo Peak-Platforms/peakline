@@ -16,7 +16,7 @@
   function save() {
     try {
       var o = {};
-      Object.keys(guests).forEach(function (r) { var g = guests[r]; o[r] = { url: g.url, at: g.at, name: g.name, listen: g.listen, airMuted: g.airMuted, intMuted: g.intMuted }; });
+      Object.keys(guests).forEach(function (r) { var g = guests[r]; o[r] = { url: g.url, at: g.at, name: g.name, listen: g.listen, airMuted: g.airMuted, intMuted: g.intMuted, group: g.group, muted: g.muted }; });
       localStorage.setItem(storeKey(), JSON.stringify(o));
     } catch (e) {}
   }
@@ -27,7 +27,7 @@
       Object.keys(o).forEach(function (r) {
         var x = o[r];
         if (!x || !x.url || !x.at || now - x.at > MAX_AGE) return;
-        guests[r] = { url: x.url, at: x.at, name: x.name || '', listen: x.listen, airMuted: !!x.airMuted, intMuted: !!x.intMuted, state: 'Restored - reconnecting...', live: false, timer: null };
+        guests[r] = { url: x.url, at: x.at, name: x.name || '', listen: x.listen, airMuted: !!x.airMuted, intMuted: !!x.intMuted, group: !!x.group, muted: x.muted || {}, people: [], state: 'Restored - reconnecting...', live: false, timer: null };
       });
     } catch (e) {}
     save(); draw();
@@ -66,13 +66,17 @@
     '#dgp .dgp-top{display:flex;justify-content:space-between;gap:6px;white-space:nowrap;overflow:hidden}' +
     '#dgp .dgp-top .dgp-st{margin:0}#dgp .dgp-g .dgp-row{margin-top:4px;gap:4px}' +
     '#dgp .dgp-g button{padding:4px 7px}#dgpIcBtn{flex:none}';
+  css.textContent +=
+    '#dgp .dgp-mode{display:flex;margin-bottom:4px;gap:2px}#dgp .dgp-mode button{flex:1;padding:3px}' +
+    '#dgpList .dgp-g.group{width:250px}.dgp-p{display:flex;justify-content:space-between;align-items:center;gap:6px;margin-top:3px}' +
+    '.dgp-p span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.dgp-ps{max-height:130px;overflow:auto}';
   document.head.appendChild(css);
 
   var box = document.createElement('div');
   box.id = 'dgp';
   box.innerHTML =
     '<div class="dgp-h"><b>GUESTS</b><span id="dgpCount" style="color:#888">0</span><span id="dgpMin" style="color:#aaa">&#9650; Open</span></div>' +
-    '<div class="dgp-b"><div class="dgp-new"><input id="dgpName" maxlength="40" placeholder="Guest name (shows on their tile)"><button id="dgpInvite">+ Invite guest</button>' +
+    '<div class="dgp-b"><div class="dgp-new"><div class="dgp-mode"><button id="dgpSep">Separate</button><button id="dgpGrp">Group</button></div><input id="dgpName" maxlength="40" placeholder="Guest name (shows on their tile)"><button id="dgpInvite">+ Invite guest</button>' +
     '</div><div id="dgpList"></div><button id="dgpIcBtn" class="dgp-sec">Intercom</button><div id="dgpIc" class="dgp-g" style="display:none"></div></div>';
   document.body.appendChild(box);
   var shown = 0;
@@ -81,6 +85,20 @@
     box.classList.toggle('open');
     label();
   });
+  // Toggle: a separate room for each guest, or one group room for everyone.
+  var mode = 'separate';
+  try { if (localStorage.getItem('dgp-mode') === 'group') mode = 'group'; } catch (e) {}
+  function setMode(m) {
+    mode = m;
+    try { localStorage.setItem('dgp-mode', m); } catch (e) {}
+    document.getElementById('dgpSep').className = m === 'group' ? 'dgp-sec' : '';
+    document.getElementById('dgpGrp').className = m === 'group' ? '' : 'dgp-sec';
+    document.getElementById('dgpName').style.display = m === 'group' ? 'none' : '';
+    document.getElementById('dgpInvite').textContent = m === 'group' ? '+ Open group room' : '+ Invite guest';
+  }
+  document.getElementById('dgpSep').addEventListener('click', function () { setMode('separate'); });
+  document.getElementById('dgpGrp').addEventListener('click', function () { setMode('group'); });
+  setMode(mode);
   document.getElementById('dgpInvite').addEventListener('click', invite);
   document.getElementById('dgpIcBtn').addEventListener('click', function () {
     showIc = !showIc; document.getElementById('dgpIc').style.display = showIc ? 'block' : 'none';
@@ -107,6 +125,7 @@
     list.innerHTML = '';
     rooms.forEach(function (room, i) {
       var g = guests[room];
+      if (g.group) { list.appendChild(groupCard(room)); return; }
       var card = document.createElement('div'); card.className = 'dgp-g';
       var title = document.createElement('b'); title.textContent = g.name || ('Guest ' + (i + 1));
       title.title = 'Click to change the name';
@@ -144,6 +163,61 @@
       list.appendChild(card);
     });
   }
+
+  // The group room's card: links, then one line for each person with a mute button.
+  function groupCard(room) {
+    var g = guests[room];
+    var card = document.createElement('div'); card.className = 'dgp-g group';
+    var head = document.createElement('div'); head.className = 'dgp-top';
+    var title = document.createElement('b'); title.textContent = 'Group room';
+    var tag = document.createElement('span'); tag.className = 'dgp-st' + (g.live ? ' live' : ''); tag.title = g.state;
+    tag.textContent = g.live ? 'LIVE' : /^Problem|expired|Sign in|Cannot/.test(g.state) ? 'CHECK' : 'Waiting';
+    head.appendChild(title); head.appendChild(tag); card.appendChild(head);
+    var links = document.createElement('div'); links.className = 'dgp-row';
+    links.appendChild(btn('Guest link', '', function () { copy(room); }));
+    links.appendChild(btn('Host link', 'dgp-sec', function () { copy(room, 'host'); }));
+    links.appendChild(btn('Reconnect', 'dgp-sec', function () { reconnect(room); }));
+    links.appendChild(btn('End', 'dgp-end', function () { if (confirm('End the group room for everyone?')) endGuest(room); }));
+    card.appendChild(links);
+    var ps = document.createElement('div'); ps.className = 'dgp-ps';
+    (g.people || []).forEach(function (p) {
+      var line = document.createElement('div'); line.className = 'dgp-p';
+      var who = document.createElement('span'); who.textContent = p.name; line.appendChild(who);
+      var off = !!g.muted[p.id];
+      line.appendChild(btn(off ? 'Unmute' : 'Mute', off ? 'dgp-air' : 'dgp-sec', function () { muteOne(room, p, !off, this); }));
+      ps.appendChild(line);
+    });
+    if (!(g.people || []).length) ps.textContent = 'Nobody has joined yet';
+    card.appendChild(ps);
+    return card;
+  }
+
+  async function muteOne(room, p, muted, button) {
+    var g = guests[room]; if (!g) return;
+    if (!pw()) { say('Sign in first (password box at top)'); return; }
+    button.disabled = true;
+    try {
+      var r = await call('mute', { room: room, participant: p.id, muted: muted });
+      if (!r.ok) say((r.j && (r.j.message || r.j.error)) || 'Could not change the mic');
+      else { g.muted[p.id] = muted; save(); say(p.name + (muted ? ' muted on air' : ' unmuted on air')); }
+    } catch (e) { say('Could not reach the Peak Link server'); }
+    draw();
+  }
+
+  // Every few seconds, ask who is in the group room.
+  setInterval(async function () {
+    var room = Object.keys(guests).filter(function (r) { return guests[r].group; })[0];
+    if (!room || !pw()) return;
+    try {
+      var r = await call('people', { room: room });
+      var g = guests[room]; if (!g || !r.ok) return;
+      var list = r.j.people || [];
+      if (JSON.stringify(list) === JSON.stringify(g.people)) return;
+      // Everyone left, so the stream stopped: start watching for them again.
+      if (!list.length && g.live) { g.live = false; g.state = 'Waiting for guests to join...'; watch(room); }
+      g.people = list; draw();
+    } catch (e) {}
+  }, 4000);
 
   // Each second: apply Mute/Listen to the guest's tile and put the guest's name on it.
   // (Mute only affects what you hear in this Director window, not the broadcast.)
@@ -202,8 +276,8 @@
     var g = guests[room]; if (!g) return;
     // interviewer: true = interviewer link, 'back' = guest link that starts on the phone's rear camera.
     var sep = g.url.indexOf('?') < 0 ? '?' : '&';
-    var url = interviewer === 'back' ? g.url + sep + 'cam=back' : interviewer ? g.url + sep + 'role=interviewer' : g.url;
-    var what = interviewer === 'back' ? 'Rear-camera link copied' : interviewer ? 'Interviewer link copied' : 'Link copied';
+    var url = interviewer === 'host' ? g.url + sep + 'role=host' : interviewer === 'back' ? g.url + sep + 'cam=back' : interviewer ? g.url + sep + 'role=interviewer' : g.url;
+    var what = interviewer === 'host' ? 'Host link copied' : interviewer === 'back' ? 'Rear-camera link copied' : interviewer ? 'Interviewer link copied' : 'Link copied';
     if (navigator.clipboard) navigator.clipboard.writeText(url).then(function () { say(what); }, function () { say('Select the link and copy it'); });
     else say('Select the link and copy it');
   }
@@ -232,17 +306,20 @@
 
   async function invite() {
     if (!pw()) { say('Sign in first (password box at top)'); return; }
+    var group = mode === 'group';
+    if (group && Object.keys(guests).some(function (r) { return guests[r].group; })) { say('The group room is already open'); return; }
     var b = document.getElementById('dgpInvite'); b.disabled = true;
     try {
-      var r = await call('create', {});
+      var r = await call('create', { group: group });
       if (!r.ok) {
         say(r.j.error === 'bad_login' ? 'Wrong password - sign in again' : (r.j.message || 'Could not make a guest link'));
         return;
       }
       var nameBox = document.getElementById('dgpName');
       var name = (nameBox.value || '').trim().slice(0, 40);
-      nameBox.value = '';
-      guests[r.j.room] = { url: r.j.guestUrl, at: Date.now(), name: name, state: 'Waiting for guest to join...', live: false, timer: null };
+      if (group) name = 'Group';
+      else nameBox.value = '';
+      guests[r.j.room] = { url: r.j.guestUrl, at: Date.now(), group: group, muted: {}, people: [], name: name, state: 'Waiting for guest to join...', live: false, timer: null };
       save(); draw(); watch(r.j.room); copy(r.j.room);
     } catch (e) { say('Could not reach the Peak Link server'); }
     finally { b.disabled = false; }

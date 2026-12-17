@@ -1,6 +1,7 @@
 import {
   cleanSchool,
   dailyPost,
+  isGroupRoom,
   json,
   parseGuestRoom,
   preflight,
@@ -27,6 +28,18 @@ export async function POST(req: Request) {
   if (!parseGuestRoom(body.room, school)) return json(req, { error: 'bad_room' }, 400);
   const room = String(body.room);
   const muted = body.muted === true;
+  // Group room: mute one person, picked by their place in the call.
+  if (isGroupRoom(room)) {
+    const id = String(body.participant || '');
+    if (!/^[a-zA-Z0-9-]{8,64}$/.test(id)) return json(req, { error: 'bad_person' }, 400);
+    const sent = await dailyPost(`/rooms/${room}/send-app-message`, {
+      data: { type: 'peaklink-onair-mute', muted },
+      recipient: id,
+    });
+    if (!sent.ok) return json(req, { error: 'daily_error', message: 'Could not reach that person' }, 502);
+    return json(req, { ok: true, muted });
+  }
+
   // Which person in the guest room: the guest (default) or the interviewer.
   const target = body.target === 'interviewer' ? 'interviewer' : 'guest';
 
