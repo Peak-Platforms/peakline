@@ -70,6 +70,11 @@
     '#dgp .dgp-mode{display:flex;margin-bottom:4px;gap:2px}#dgp .dgp-mode button{flex:1;padding:3px}' +
     '#dgpList .dgp-g.group{width:250px}.dgp-p{display:flex;justify-content:space-between;align-items:center;gap:6px;margin-top:3px}' +
     '.dgp-p span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.dgp-ps{max-height:130px;overflow:auto}';
+  // The group room's one tile gets the room of four. Other tiles are not touched.
+  css.textContent +=
+    '#feedGrid .cam-card[data-key*="_src_grp"]{grid-column:span 2;grid-row:span 2}' +
+    '#feedGrid .cam-card[data-key*="_src_grp"] .cam-video-wrap{aspect-ratio:auto;height:max(230px,calc(100vh - 460px))}' +
+    '#feedGrid .cam-card[data-key*="_src_grp"] video{object-fit:contain}';
   document.head.appendChild(css);
 
   var box = document.createElement('div');
