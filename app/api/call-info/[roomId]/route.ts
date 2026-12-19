@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase-admin';
 import { getGuestRoomUrl, GUEST_ROOM_PREFIX } from '@/lib/director-guest';
+import { brandingForRoom } from '@/lib/station-branding';
 
 async function getBranding(supabase: any, userId: string) {
   const { data: profile } = await supabase
@@ -35,7 +36,7 @@ export async function GET(
     return NextResponse.json({
       type: 'guest',
       clientName: 'Guest',
-      branding: { displayName: null, businessName: null, accentColor: '#F2A93B', photoUrl: null, showBranding: true },
+      branding: brandingForRoom(roomId),
     });
   }
 

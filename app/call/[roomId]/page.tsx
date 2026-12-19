@@ -136,15 +136,21 @@ export default function CallPage() {
   }
 
   if (status === 'left') {
+    const branded = !!(branding?.displayName || branding?.photoUrl);
     return (
-      <CenteredMessage>
-        <div style={{ fontSize: 40, marginBottom: 8 }}>👋</div>
-        <div style={{ fontSize: 20, fontWeight: 600, marginBottom: 4 }}>Goodbye!</div>
-        <div style={{ fontSize: 14, color: '#5B6472' }}>You've left the call.</div>
-        <div style={{ marginTop: 16 }}>
-          <button onClick={tryAgain} style={buttonStyle(accent)}>Rejoin</button>
+      <div style={{ minHeight: '100vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '24px' }}>
+        <div style={{ textAlign: 'center', maxWidth: 340 }}>
+          {branded ? <BrandingHeader branding={branding} /> : <div style={{ fontSize: 40, marginBottom: 8 }}>👋</div>}
+          <div style={{ fontSize: 20, fontWeight: 600, margin: '16px 0 4px' }}>
+            {branded && branding?.displayName ? `Thank you for joining ${branding.displayName}!` : 'Goodbye!'}
+          </div>
+          <div style={{ fontSize: 14, color: '#5B6472' }}>You've left the call.</div>
+          <div style={{ marginTop: 16 }}>
+            <button onClick={tryAgain} style={buttonStyle(accent)}>Rejoin</button>
+          </div>
         </div>
-      </CenteredMessage>
+        <BrandingFooter branding={branding} />
+      </div>
     );
   }
 
@@ -155,7 +161,9 @@ export default function CallPage() {
           <BrandingHeader branding={branding} />
 
           <p style={{ margin: '20px 0', fontSize: 16, color: '#333' }}>
-            {clientName ? `You're about to join your call.` : 'Ready to join your call.'}
+            {roomId.startsWith('g-') && branding?.displayName
+              ? `You're about to join the ${branding.displayName} call.`
+              : clientName ? `You're about to join your call.` : 'Ready to join your call.'}
           </p>
 
           {showInAppWarning && (
