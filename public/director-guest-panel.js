@@ -151,7 +151,7 @@
       row.appendChild(btn('Copy interviewer link', 'dgp-sec', function () { copy(room, true); }));
       row.appendChild(btn('Copy rear-camera link', 'dgp-sec', function () { copy(room, 'back'); }));
       row.appendChild(btn('Reconnect', 'dgp-sec', function () { reconnect(room); }));
-      row.appendChild(btn('End guest', 'dgp-end', function () { endGuest(room); }));
+      row.appendChild(btn('End guest', 'dgp-end', function () { if (confirm('End this guest for good? Their link stops working and they cannot rejoin with it.')) endGuest(room); }));
       var st = document.createElement('div'); st.className = 'dgp-st' + (g.live ? ' live' : ''); st.textContent = g.state + (g.airMuted ? ' · GUEST MUTED ON AIR' : '') + (g.intMuted ? ' · INTERVIEWER MUTED ON AIR' : '');
       // Thin strip: name, short status, Mute on air. Everything else opens on "More".
       var more = openRoom === room;
